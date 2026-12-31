@@ -42,6 +42,24 @@ const protectedAdminFixtureOnlyMigrations = new Set([
   '20260902184000_protect_e2e_verification_account.sql',
 ]);
 
+function guardOptionalFunctionStatements(source) {
+  return source
+    .replace(
+      /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
+      (_match, statement, signature) => {
+        const escapedStatement = statement.replaceAll("'", "''");
+        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+      },
+    )
+    .replace(
+      /(ALTER\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+SET\s+[^;]+;)/gi,
+      (_match, statement, signature) => {
+        const escapedStatement = statement.replaceAll("'", "''");
+        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+      },
+    );
+}
+
 function prepareLocalMigration(filename, source) {
   if (protectedAdminFixtureOnlyMigrations.has(filename)) {
     console.log(`Skipped production protected-account fixture data from ${filename}`);
@@ -58,22 +76,7 @@ function prepareLocalMigration(filename, source) {
       '-- Skip obsolete revokes for compatibility functions absent from tracked migrations.',
     );
 
-  if (filename === '20260902123624_harden_function_api_permissions_and_search_paths_v3.sql') {
-    prepared = prepared.replace(
-      /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
-      (_match, statement, signature) => {
-        const escapedStatement = statement.replaceAll("'", "''");
-        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
-      },
-    );
-    prepared = prepared.replace(
-      /(ALTER\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+SET\s+[^;]+;)/gi,
-      (_match, statement, signature) => {
-        const escapedStatement = statement.replaceAll("'", "''");
-        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
-      },
-    );
-  }
+  prepared = guardOptionalFunctionStatements(prepared);
 
   if (filename === '20260902125004_harden_admin_views_and_sensitive_api_exposure_v1.sql') {
     prepared = prepared
@@ -93,48 +96,20 @@ function prepareLocalMigration(filename, source) {
       );
   }
 
-  if (filename === '20260903043243_connect_rate_limit_hook_and_disable_legacy_password_rpcs.sql') {
-    prepared = prepared.replace(
-      /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
-      (_match, statement, signature) => {
-        const escapedStatement = statement.replaceAll("'", "''");
-        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
-      },
-    );
-  }
-
   if (filename === '20260903043605_phase2_security_hardening.sql') {
-    prepared = prepared
-      .replace(
-        /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
-        (_match, statement, signature) => {
-          const escapedStatement = statement.replaceAll("'", "''");
-          return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
-        },
-      )
-      .replace(
-        /REVOKE\s+SELECT\s+ON\s+TABLE\s+([\s\S]*?)\s+FROM\s+anon\s*;/gi,
-        (_match, relations) =>
-          relations
-            .split(',')
-            .map((relation) => relation.trim())
-            .filter(Boolean)
-            .map((relation) => {
-              const statement = `REVOKE SELECT ON TABLE ${relation} FROM anon;`;
-              const escapedStatement = statement.replaceAll("'", "''");
-              return `DO $$ BEGIN IF to_regclass('${relation}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
-            })
-            .join('\n'),
-      );
-  }
-
-  if (filename === '20260903043736_phase2_cleanup_anon_rpc_warnings.sql') {
     prepared = prepared.replace(
-      /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
-      (_match, statement, signature) => {
-        const escapedStatement = statement.replaceAll("'", "''");
-        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
-      },
+      /REVOKE\s+SELECT\s+ON\s+TABLE\s+([\s\S]*?)\s+FROM\s+anon\s*;/gi,
+      (_match, relations) =>
+        relations
+          .split(',')
+          .map((relation) => relation.trim())
+          .filter(Boolean)
+          .map((relation) => {
+            const statement = `REVOKE SELECT ON TABLE ${relation} FROM anon;`;
+            const escapedStatement = statement.replaceAll("'", "''");
+            return `DO $$ BEGIN IF to_regclass('${relation}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+          })
+          .join('\n'),
     );
   }
 
