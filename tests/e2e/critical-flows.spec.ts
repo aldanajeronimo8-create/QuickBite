@@ -330,7 +330,7 @@ test.describe('critical functional flows @student', () => {
         data: { p_email: 'security-probe@example.invalid' },
       },
     );
-    expect([401, 403], 'the browser must not be able to enumerate registered emails').toContain(enumerationProbe.status());
+    expect([401, 403, 404], 'the browser must not be able to enumerate registered emails (PostgREST may hide an ungranted RPC with 404)').toContain(enumerationProbe.status());
     await enumerationProbe.dispose();
 
     const purchasedQuantity = createdOrder.order_items.reduce((sum, item) => sum + Number(item.quantity), 0);
