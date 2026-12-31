@@ -215,7 +215,16 @@ test.describe('critical functional flows @student', () => {
     await paymentSheet.getByRole('button', { name: /enviar para aprobación/i }).click();
 
     const receiptOrder = studentPage.getByText(/^QB\d{6}[A-Z0-9]+$/).last();
-    await expect(receiptOrder).toBeVisible({ timeout: 15_000 });
+    try {
+      await expect(receiptOrder).toBeVisible({ timeout: 15_000 });
+    } catch (error) {
+      const body = (await studentPage.locator('body').innerText().catch(() => '')).slice(-2_000);
+      throw new Error(
+        `La compra no mostró el recibo. API: ${JSON.stringify(studentState.responses)}. ` +
+        `Errores: ${JSON.stringify(studentState.errors)}. Pantalla: ${body}`,
+        { cause: error },
+      );
+    }
     const orderNumber = (await receiptOrder.textContent())?.trim();
     expect(orderNumber).toMatch(/^QB\d{6}[A-Z0-9]+$/);
     if (!orderNumber) throw new Error('La aplicación no devolvió número de pedido.');
@@ -321,7 +330,7 @@ test.describe('critical functional flows @student', () => {
         data: { p_email: 'security-probe@example.invalid' },
       },
     );
-    expect([401, 403], 'the browser must not be able to enumerate registered emails').toContain(enumerationProbe.status());
+    expect([401, 403, 404], 'the browser must not be able to enumerate registered emails (PostgREST may hide an ungranted RPC with 404)').toContain(enumerationProbe.status());
     await enumerationProbe.dispose();
 
     const purchasedQuantity = createdOrder.order_items.reduce((sum, item) => sum + Number(item.quantity), 0);

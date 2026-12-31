@@ -14,6 +14,7 @@
     "test": "node --require ./scripts/esbuild-windows-spawn-fix.cjs ./node_modules/vitest/vitest.mjs run --configLoader native --pool=threads",
     "test:watch": "node --require ./scripts/esbuild-windows-spawn-fix.cjs ./node_modules/vitest/vitest.mjs --configLoader native --pool=threads",
     "test:e2e": "playwright test",
+    "e2e:local:prepare": "node scripts/setup-local-e2e-db.mjs",
     "build": "node --require ./scripts/esbuild-windows-spawn-fix.cjs ./node_modules/vite/bin/vite.js build --configLoader native",
     "preview": "node --require ./scripts/esbuild-windows-spawn-fix.cjs ./node_modules/vite/bin/vite.js preview --configLoader native --host 127.0.0.1 --port 4173",
     "supabase:connect": "node scripts/connect-supabase.mjs",
