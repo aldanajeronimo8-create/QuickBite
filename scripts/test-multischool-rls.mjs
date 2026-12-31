@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { randomUUID } from 'node:crypto';
+import { URL } from 'node:url';
 
 const { Client } = pg;
 const databaseUrl = process.env.SUPABASE_LOCAL_DB_URL;
@@ -91,6 +92,10 @@ try {
 
   console.log('Multi-school RLS isolation passed: school A and school B are mutually invisible; browser writes are denied.');
 } finally {
-  try { await client.query('ROLLBACK'); } catch {}
+  try {
+    await client.query('ROLLBACK');
+  } catch {
+    // The transaction may already have ended after a failed connection.
+  }
   await client.end();
 }
