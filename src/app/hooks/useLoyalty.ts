@@ -42,7 +42,16 @@ export function useLoyalty(userId: string | undefined, _orders?: unknown) {
   }, [userId]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      setLoading(false);
+      return;
+    }
+
+    // userId is populated asynchronously by StudentRewardsPage after reading
+    // the auth session. The hook's useState initializer therefore starts false
+    // on the first render; mark the newly-started settings fetch as loading
+    // before the page decides whether loyalty is disabled and redirects.
+    setLoading(true);
     void refresh();
 
     const refreshDelay = Math.max(appConfig.dataRefreshIntervalMs, 15_000);
