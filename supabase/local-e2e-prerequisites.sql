@@ -64,6 +64,35 @@ $$;
 REVOKE ALL ON FUNCTION public.effective_student_user_id() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.effective_student_user_id() TO authenticated, service_role;
 
+-- Login checks for unfinished parent registration. Synthetic E2E parent accounts
+-- are already provisioned and should receive the app's expected validation result.
+CREATE OR REPLACE FUNCTION public.complete_pending_parent_registration()
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, auth
+AS $
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'not_authorized';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = auth.uid()
+      AND role IN ('parent', 'both', 'admin', 'administrator')
+  ) THEN
+    RAISE EXCEPTION 'invalid_parent_registration';
+  END IF;
+END;
+$;
+
+REVOKE ALL ON FUNCTION public.complete_pending_parent_registration()
+FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.complete_pending_parent_registration()
+TO authenticated, service_role;
+
 -- These application tables are referenced by the current UI and later SQL,
 -- but are absent from the tracked baseline migrations.
 CREATE TABLE IF NOT EXISTS public.favorites (

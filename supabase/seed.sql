@@ -1,6 +1,11 @@
 -- Synthetic catalog data for local development and CI only.
 -- Never load production rows into this seed file.
 
+-- Keep the local rewards route enabled for the student navigation acceptance suite.
+UPDATE public.loyalty_settings
+SET enabled = TRUE
+WHERE id = TRUE;
+
 INSERT INTO public.categories (name, description)
 VALUES ('E2E local', 'Synthetic category for isolated Playwright runs')
 ON CONFLICT (name) DO NOTHING;
