@@ -44,3 +44,26 @@ if (!update.ok) {
 }
 
 console.log(`Prepared deterministic E2E purchase product "${product.name}" (${product.id}) with stock ${targetStock}.`);
+
+// Keep the loyalty route deterministic in the isolated E2E database. The feature
+// is configurable in real deployments, but this acceptance suite explicitly
+// exercises the student rewards surface, so enable it only in the local fixture.
+const loyaltySettings = await fetch(
+  `${url}/rest/v1/loyalty_settings?on_conflict=id`,
+  {
+    method: 'POST',
+    headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=representation' },
+    body: JSON.stringify({ id: true, enabled: true }),
+  },
+);
+
+if (!loyaltySettings.ok) {
+  throw new Error(`Failed to enable loyalty for the isolated E2E fixture (${loyaltySettings.status}): ${await loyaltySettings.text()}`);
+}
+
+const savedLoyaltySettings = await loyaltySettings.json();
+if (!Array.isArray(savedLoyaltySettings) || savedLoyaltySettings[0]?.enabled !== true) {
+  throw new Error('The isolated E2E fixture did not persist loyalty_settings.enabled=true.');
+}
+
+console.log('Enabled loyalty in the isolated E2E fixture so the student rewards route is exercised.');
