@@ -49,7 +49,7 @@ try {
   await client.query('SET LOCAL ROLE authenticated');
   await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [studentId]);
   await client.query(
-    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1, 'role', 'authenticated')::text, true)",
+    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1::text, 'role', 'authenticated')::text, true)",
     [studentId],
   );
 
@@ -71,7 +71,7 @@ try {
   await client.query('SET LOCAL ROLE authenticated');
   await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [parentId]);
   await client.query(
-    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1, 'role', 'authenticated')::text, true)",
+    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1::text, 'role', 'authenticated')::text, true)",
     [parentId],
   );
 
