@@ -1,0 +1,96 @@
+import pg from 'pg';
+import { randomUUID } from 'node:crypto';
+
+const { Client } = pg;
+const databaseUrl = process.env.SUPABASE_LOCAL_DB_URL;
+const studentEmail = process.env.PLAYWRIGHT_E2E_EMAIL?.trim().toLowerCase();
+const parentEmail = process.env.PLAYWRIGHT_PARENT_EMAIL?.trim().toLowerCase();
+
+if (!databaseUrl) throw new Error('SUPABASE_LOCAL_DB_URL is required.');
+const parsedUrl = new URL(databaseUrl);
+if (!['127.0.0.1', 'localhost', '::1'].includes(parsedUrl.hostname) || parsedUrl.port !== '54322' || parsedUrl.pathname !== '/postgres') {
+  throw new Error('Refusing to run multi-school RLS tests outside local Supabase at 127.0.0.1:54322/postgres.');
+}
+if (!studentEmail || !parentEmail || studentEmail === parentEmail) {
+  throw new Error('Two distinct synthetic E2E user emails are required.');
+}
+
+const client = new Client({ connectionString: databaseUrl });
+const assert = (condition, message) => {
+  if (!condition) throw new Error(message);
+};
+
+try {
+  await client.connect();
+  await client.query('BEGIN');
+
+  const identities = await client.query(
+    'SELECT id, lower(email) AS email FROM public.profiles WHERE lower(email) = ANY($1::text[])',
+    [[studentEmail, parentEmail]],
+  );
+  const userByEmail = new Map(identities.rows.map((row) => [row.email, row.id]));
+  const studentId = userByEmail.get(studentEmail);
+  const parentId = userByEmail.get(parentEmail);
+  assert(studentId, 'Synthetic E2E student profile was not found.');
+  assert(parentId, 'Synthetic E2E parent profile was not found.');
+
+  const schoolA = randomUUID();
+  const schoolB = randomUUID();
+  await client.query(
+    'INSERT INTO public.schools (id, name, slug) VALUES ($1, $2, $3), ($4, $5, $6)',
+    [schoolA, 'E2E Colegio A', `e2e-a-${schoolA.slice(0, 8)}`, schoolB, 'E2E Colegio B', `e2e-b-${schoolB.slice(0, 8)}`],
+  );
+  await client.query(
+    'INSERT INTO public.school_memberships (school_id, user_id, role) VALUES ($1, $2, $3), ($4, $5, $6)',
+    [schoolA, studentId, 'student', schoolB, parentId, 'parent'],
+  );
+
+  await client.query('SET LOCAL ROLE authenticated');
+  await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [studentId]);
+  await client.query(
+    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1, 'role', 'authenticated')::text, true)",
+    [studentId],
+  );
+
+  const studentSchools = await client.query('SELECT id FROM public.schools ORDER BY id');
+  assert(studentSchools.rowCount === 1 && studentSchools.rows[0].id === schoolA,
+    'Student from school A can see another school or cannot see its own school.');
+  const studentMemberships = await client.query('SELECT school_id, role FROM public.school_memberships');
+  assert(studentMemberships.rowCount === 1
+    && studentMemberships.rows[0].school_id === schoolA
+    && studentMemberships.rows[0].role === 'student',
+  'Student can see a membership belonging to another school/user.');
+  const studentCrossSchool = await client.query(
+    'SELECT count(*)::int AS count FROM public.school_memberships WHERE school_id = $1',
+    [schoolB],
+  );
+  assert(studentCrossSchool.rows[0].count === 0, 'Student can read school B membership rows.');
+
+  await client.query('RESET ROLE');
+  await client.query('SET LOCAL ROLE authenticated');
+  await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [parentId]);
+  await client.query(
+    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1, 'role', 'authenticated')::text, true)",
+    [parentId],
+  );
+
+  const parentSchools = await client.query('SELECT id FROM public.schools ORDER BY id');
+  assert(parentSchools.rowCount === 1 && parentSchools.rows[0].id === schoolB,
+    'Parent from school B can see another school or cannot see its own school.');
+  const parentMemberships = await client.query('SELECT school_id, role FROM public.school_memberships');
+  assert(parentMemberships.rowCount === 1
+    && parentMemberships.rows[0].school_id === schoolB
+    && parentMemberships.rows[0].role === 'parent',
+  'Parent can see a membership belonging to another school/user.');
+
+  const writePrivileges = await client.query(
+    "SELECT has_table_privilege('authenticated', 'public.schools', 'INSERT') AS can_insert_school, has_table_privilege('authenticated', 'public.school_memberships', 'INSERT') AS can_insert_membership",
+  );
+  assert(!writePrivileges.rows[0].can_insert_school && !writePrivileges.rows[0].can_insert_membership,
+    'Browser role unexpectedly has direct write access to school tenancy tables.');
+
+  console.log('Multi-school RLS isolation passed: school A and school B are mutually invisible; browser writes are denied.');
+} finally {
+  try { await client.query('ROLLBACK'); } catch {}
+  await client.end();
+}
