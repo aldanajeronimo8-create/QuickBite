@@ -19,6 +19,43 @@ ALTER TABLE public.parent_student_links ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.parent_student_links TO authenticated;
 GRANT ALL ON public.parent_student_links TO service_role;
 
+-- Parent context and the effective-student helper are referenced but not created by tracked migrations.
+CREATE TABLE IF NOT EXISTS public.parent_active_student_context (
+  parent_user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+  student_user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.parent_active_student_context ENABLE ROW LEVEL SECURITY;
+CREATE POLICY parent_active_student_context_select_own
+  ON public.parent_active_student_context FOR SELECT TO authenticated USING (parent_user_id = auth.uid());
+GRANT SELECT ON public.parent_active_student_context TO authenticated;
+GRANT ALL ON public.parent_active_student_context TO service_role;
+
+CREATE OR REPLACE FUNCTION public.effective_student_user_id()
+RETURNS UUID
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_catalog, auth
+AS $$
+  SELECT COALESCE(
+    (
+      SELECT context.student_user_id
+      FROM public.parent_active_student_context AS context
+      JOIN public.parent_student_links AS link
+        ON link.parent_user_id = context.parent_user_id
+       AND link.student_user_id = context.student_user_id
+       AND link.active = TRUE
+      WHERE context.parent_user_id = auth.uid()
+    ),
+    auth.uid()
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.effective_student_user_id() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.effective_student_user_id() TO authenticated, service_role;
+
 -- Wallet migrations also use these tables without creating their base schema.
 CREATE TABLE IF NOT EXISTS public.wallet_accounts (
   user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
