@@ -53,7 +53,7 @@ function prepareLocalMigration(filename, source) {
       '-- Production protected-account rows are omitted from synthetic local E2E data.',
     )
     .replace(
-      /REVOKE ALL ON FUNCTION public\.(?:record_health_check\(TEXT, TEXT, INTEGER, JSONB\)|record_system_audit\(TEXT, TEXT, TEXT, TEXT, JSONB\)) FROM PUBLIC, anon, authenticated;/i,
+      /REVOKE ALL ON FUNCTION public\.(?:record_health_check\(TEXT, TEXT, INTEGER, JSONB\)|record_system_audit\(TEXT, TEXT, TEXT, TEXT, JSONB\)) FROM PUBLIC, anon, authenticated;/gi,
       '-- Skip obsolete revokes for compatibility functions absent from tracked migrations.',
     );
 }
