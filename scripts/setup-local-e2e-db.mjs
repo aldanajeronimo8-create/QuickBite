@@ -36,6 +36,7 @@ const earlyDependencyMigrations = [
 ];
 const initialSchemaBoundary = '20260709000003_admin_product_crud_and_password.sql';
 const initialSchemaBoundaryIndex = migrationFiles.indexOf(initialSchemaBoundary);
+const missingParentLinkPrerequisite = '20260831000000_parent_accounts_and_family_linking.sql';
 const protectedAdminFixtureOnlyMigrations = new Set([
   '20260710000001_correct_protected_admin_email.sql',
   '20260902184000_protect_e2e_verification_account.sql',
@@ -78,6 +79,15 @@ await client.connect();
 
 try {
   for (const filename of orderedMigrationFiles) {
+    if (filename === missingParentLinkPrerequisite) {
+      const prerequisite = await readFile(
+        path.join(projectRoot, 'supabase', 'local-e2e-prerequisites.sql'),
+        'utf8',
+      );
+      await client.query(prerequisite);
+      console.log('Applied local-only missing parent link schema prerequisite.');
+    }
+
     const source = await readFile(path.join(migrationsDirectory, filename), 'utf8');
     const sql = prepareLocalMigration(filename, source);
     if (!sql.trim()) continue;
