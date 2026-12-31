@@ -170,6 +170,9 @@ jobs:
       - name: Provision E2E user
         run: node scripts/ensure-e2e-user.mjs
 
+      - name: Verify two-school RLS isolation locally
+        run: pnpm test:multischool:local
+
       - name: Prepare deterministic E2E purchase data
         run: node scripts/prepare-e2e-data.mjs
 
