@@ -18,3 +18,88 @@ CREATE INDEX IF NOT EXISTS parent_student_links_student_active_idx
 ALTER TABLE public.parent_student_links ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.parent_student_links TO authenticated;
 GRANT ALL ON public.parent_student_links TO service_role;
+
+-- Wallet migrations also use these tables without creating their base schema.
+CREATE TABLE IF NOT EXISTS public.wallet_accounts (
+  user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+  balance NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.wallet_transactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  amount NUMERIC(12, 2) NOT NULL,
+  balance_after NUMERIC(12, 2) NOT NULL,
+  type TEXT NOT NULL,
+  description TEXT NOT NULL,
+  reference_id TEXT,
+  order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.wallet_topup_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+  method TEXT NOT NULL DEFAULT 'manual',
+  reference TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  reviewed_at TIMESTAMPTZ,
+  rejection_reason TEXT,
+  comment TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS wallet_transactions_user_created_idx
+  ON public.wallet_transactions (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS wallet_topup_requests_user_created_idx
+  ON public.wallet_topup_requests (user_id, created_at DESC);
+
+ALTER TABLE public.wallet_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.wallet_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.wallet_topup_requests ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY wallet_accounts_select_related
+  ON public.wallet_accounts FOR SELECT TO authenticated
+  USING (
+    user_id = auth.uid()
+    OR public.is_admin()
+    OR EXISTS (
+      SELECT 1 FROM public.parent_student_links AS link
+      WHERE link.parent_user_id = auth.uid()
+        AND link.student_user_id = wallet_accounts.user_id
+        AND link.active = TRUE
+    )
+  );
+
+CREATE POLICY wallet_transactions_select_related
+  ON public.wallet_transactions FOR SELECT TO authenticated
+  USING (
+    user_id = auth.uid()
+    OR public.is_admin()
+    OR EXISTS (
+      SELECT 1 FROM public.parent_student_links AS link
+      WHERE link.parent_user_id = auth.uid()
+        AND link.student_user_id = wallet_transactions.user_id
+        AND link.active = TRUE
+    )
+  );
+
+CREATE POLICY wallet_topup_requests_select_related
+  ON public.wallet_topup_requests FOR SELECT TO authenticated
+  USING (
+    user_id = auth.uid()
+    OR public.is_admin()
+    OR EXISTS (
+      SELECT 1 FROM public.parent_student_links AS link
+      WHERE link.parent_user_id = auth.uid()
+        AND link.student_user_id = wallet_topup_requests.user_id
+        AND link.active = TRUE
+    )
+  );
+
+GRANT SELECT ON public.wallet_accounts, public.wallet_transactions, public.wallet_topup_requests TO authenticated;
+GRANT ALL ON public.wallet_accounts, public.wallet_transactions, public.wallet_topup_requests TO service_role;
