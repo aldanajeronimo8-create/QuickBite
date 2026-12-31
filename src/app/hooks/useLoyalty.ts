@@ -101,11 +101,18 @@ export function useLoyalty(userId: string | undefined, _orders?: unknown) {
     return redemption;
   }, [refresh]);
 
+  // StudentRewardsPage resolves the session user asynchronously. On the first
+  // render with that new userId, React has not run this hook's effect yet, so
+  // the state initializer can still be false. Treat an unresolved settings
+  // value as loading until the first request succeeds or fails; otherwise the
+  // page can redirect to /student/features before learning that loyalty is on.
+  const isLoading = loading || Boolean(userId && settings === null && error === null);
+
   return {
     availablePoints: settings?.enabled ? Math.max(earnedPoints - spentPoints, 0) : 0,
     enabled: settings?.enabled === true,
     error,
-    loading,
+    loading: isLoading,
     redeem,
     redemptions,
     rewards,
