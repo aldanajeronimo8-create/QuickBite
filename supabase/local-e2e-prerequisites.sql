@@ -103,3 +103,18 @@ CREATE POLICY wallet_topup_requests_select_related
 
 GRANT SELECT ON public.wallet_accounts, public.wallet_transactions, public.wallet_topup_requests TO authenticated;
 GRANT ALL ON public.wallet_accounts, public.wallet_transactions, public.wallet_topup_requests TO service_role;
+
+-- Several order migrations refer to pickup slots before the table's migration.
+CREATE TABLE IF NOT EXISTS public.pickup_slots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 80),
+  starts_at TIME NOT NULL,
+  ends_at TIME NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  max_orders INTEGER CHECK (max_orders IS NULL OR max_orders > 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT pickup_slots_time_range CHECK (starts_at < ends_at)
+);
+
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS pickup_slot_id UUID REFERENCES public.pickup_slots(id) ON DELETE RESTRICT;
