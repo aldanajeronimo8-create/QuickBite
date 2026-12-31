@@ -103,6 +103,31 @@ function prepareLocalMigration(filename, source) {
     );
   }
 
+  if (filename === '20260903043605_phase2_security_hardening.sql') {
+    prepared = prepared
+      .replace(
+        /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
+        (_match, statement, signature) => {
+          const escapedStatement = statement.replaceAll("'", "''");
+          return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+        },
+      )
+      .replace(
+        /REVOKE\s+SELECT\s+ON\s+TABLE\s+([\s\S]*?)\s+FROM\s+anon\s*;/gi,
+        (_match, relations) =>
+          relations
+            .split(',')
+            .map((relation) => relation.trim())
+            .filter(Boolean)
+            .map((relation) => {
+              const statement = `REVOKE SELECT ON TABLE ${relation} FROM anon;`;
+              const escapedStatement = statement.replaceAll("'", "''");
+              return `DO $$ BEGIN IF to_regclass('${relation}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+            })
+            .join('\n'),
+      );
+  }
+
   return prepared;
 }
 
