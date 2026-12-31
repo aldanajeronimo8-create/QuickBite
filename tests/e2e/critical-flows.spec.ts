@@ -589,7 +589,7 @@ test.describe('critical functional flows @student', () => {
     await studentMenu.getByRole('button', { name: /cerrar sesión/i }).first().click();
     await studentMenu.waitForURL(/\/login$/);
     await expect.poll(async () => studentMenu.locator('html').getAttribute('data-qb-theme')).toBe('light');
-    const lightLoginTitleColor = await studentMenu.getByRole('heading', { name: 'QuickBite', exact: true }).evaluate((element) => getComputedStyle(element).color);
+    const lightLoginTitleColor = await studentMenu.getByRole('heading', { name: 'Ritena', exact: true }).evaluate((element) => getComputedStyle(element).color);
     expect(lightLoginTitleColor).not.toBe('rgb(255, 255, 255)');
     await studentPage.close();
     await studentMenu.close();
