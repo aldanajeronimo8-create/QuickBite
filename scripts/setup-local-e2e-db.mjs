@@ -45,17 +45,17 @@ const protectedAdminFixtureOnlyMigrations = new Set([
 function guardOptionalFunctionStatements(source) {
   return source
     .replace(
-      /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
-      (_match, statement, signature) => {
+      /^([\t ]*)((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gim,
+      (_match, indentation, statement, signature) => {
         const escapedStatement = statement.replaceAll("'", "''");
-        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+        return `${indentation}DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
       },
     )
     .replace(
-      /(ALTER\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+SET\s+[^;]+;)/gi,
-      (_match, statement, signature) => {
+      /^([\t ]*)(ALTER\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+SET\s+[^;]+;)/gim,
+      (_match, indentation, statement, signature) => {
         const escapedStatement = statement.replaceAll("'", "''");
-        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+        return `${indentation}DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
       },
     );
 }
