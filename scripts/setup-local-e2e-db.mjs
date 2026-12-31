@@ -43,21 +43,34 @@ const protectedAdminFixtureOnlyMigrations = new Set([
 ]);
 
 function guardOptionalFunctionStatements(source) {
-  return source
-    .replace(
-      /^([\t ]*)((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gim,
-      (_match, indentation, statement, signature) => {
-        const escapedStatement = statement.replaceAll("'", "''");
-        return `${indentation}DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
-      },
-    )
-    .replace(
-      /^([\t ]*)(ALTER\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+SET\s+[^;]+;)/gim,
-      (_match, indentation, statement, signature) => {
-        const escapedStatement = statement.replaceAll("'", "''");
-        return `${indentation}DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
-      },
-    );
+  const parts = source.split(/(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)/g);
+  let activeDelimiter = null;
+
+  return parts
+    .map((part) => {
+      if (/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$$/.test(part)) {
+        activeDelimiter = activeDelimiter === part ? null : (activeDelimiter ?? part);
+        return part;
+      }
+      if (activeDelimiter) return part;
+
+      return part
+        .replace(
+          /^([\t ]*)((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gim,
+          (_match, indentation, statement, signature) => {
+            const escapedStatement = statement.replaceAll("'", "''");
+            return `${indentation}DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+          },
+        )
+        .replace(
+          /^([\t ]*)(ALTER\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+SET\s+[^;]+;)/gim,
+          (_match, indentation, statement, signature) => {
+            const escapedStatement = statement.replaceAll("'", "''");
+            return `${indentation}DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+          },
+        );
+    })
+    .join('');
 }
 
 function prepareLocalMigration(filename, source) {
