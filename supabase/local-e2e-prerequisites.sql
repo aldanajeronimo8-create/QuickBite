@@ -168,4 +168,5 @@ CREATE TABLE IF NOT EXISTS public.pickup_slots (
 );
 
 ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS student_comment TEXT,
   ADD COLUMN IF NOT EXISTS pickup_slot_id UUID REFERENCES public.pickup_slots(id) ON DELETE RESTRICT;
