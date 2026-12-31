@@ -89,33 +89,6 @@ function prepareLocalMigration(filename, source) {
       '-- Skip obsolete revokes for compatibility functions absent from tracked migrations.',
     );
 
-  // Some historical migration snapshots predate the internal transaction marker
-  // now required by the student-order guard. Restore the same narrow, transaction-
-  // local bypass used by the current production RPC, only in the isolated E2E DB.
-  const internalOrderMarker = "quickbite.internal_order_tx";
-  if (/CREATE(?: OR REPLACE)? FUNCTION\s+public\.create_order_with_recess_tx\b/i.test(prepared)) {
-    const functionStart = prepared.search(/CREATE(?: OR REPLACE)? FUNCTION\s+public\.create_order_with_recess_tx\b/i);
-    const nextFunction = prepared.slice(functionStart);
-    if (!nextFunction.slice(0, nextFunction.search(/\$[A-Za-z_][A-Za-z0-9_]*\$\s*;/) > -1 ? nextFunction.search(/\$[A-Za-z_][A-Za-z0-9_]*\$\s*;/) : nextFunction.length).includes(internalOrderMarker)) {
-      prepared = prepared.replace(
-        /(CREATE(?: OR REPLACE)? FUNCTION\s+public\.create_order_with_recess_tx\b[\s\S]*?\bBEGIN\b)/i,
-        `$1\n  PERFORM set_config('${internalOrderMarker}', '1', true);`,
-      );
-    }
-  }
-  if (/CREATE(?: OR REPLACE)? FUNCTION\s+public\.student_can_update_order_notes_only\b/i.test(prepared)) {
-    const functionStart = prepared.search(/CREATE(?: OR REPLACE)? FUNCTION\s+public\.student_can_update_order_notes_only\b/i);
-    const nextFunction = prepared.slice(functionStart);
-    const functionEnd = nextFunction.search(/\$[A-Za-z_][A-Za-z0-9_]*\$\s*;/);
-    const functionBody = functionEnd >= 0 ? nextFunction.slice(0, functionEnd) : nextFunction;
-    if (!functionBody.includes(internalOrderMarker)) {
-      prepared = prepared.replace(
-        /(CREATE(?: OR REPLACE)? FUNCTION\s+public\.student_can_update_order_notes_only\b[\s\S]*?\bBEGIN\b)/i,
-        `$1\n  IF current_setting('${internalOrderMarker}', true) = '1' THEN RETURN NEW; END IF;`,
-      );
-    }
-  }
-
   prepared = guardOptionalFunctionStatements(prepared);
 
   if (filename === '20260902125004_harden_admin_views_and_sensitive_api_exposure_v1.sql') {
@@ -207,6 +180,62 @@ try {
     }
     console.log(`Applied ${filename}`);
   }
+
+  // Historical migration snapshots can lag the current transaction-safe order RPC.
+  // Repair only the ephemeral local E2E database, preserving each function's body.
+  await client.query(`
+    DO $e2e$
+    DECLARE
+      v_rpc regprocedure := to_regprocedure(
+        'public.create_order_with_recess_tx(uuid,text,text,text,text,integer,text,jsonb,text,uuid,uuid,date)'
+      );
+      v_guard regprocedure := to_regprocedure(
+        'public.student_can_update_order_notes_only()'
+      );
+      v_definition text;
+    BEGIN
+      IF v_rpc IS NOT NULL THEN
+        v_definition := pg_get_functiondef(v_rpc);
+        IF position('quickbite.internal_order_tx' IN v_definition) = 0 THEN
+          v_definition := regexp_replace(
+            v_definition,
+            E'\\\\mBEGIN\\\\M',
+            E'BEGIN\\n  PERFORM set_config(''quickbite.internal_order_tx'', ''1'', true);',
+            'i'
+          );
+          EXECUTE v_definition;
+        END IF;
+      END IF;
+
+      IF v_guard IS NOT NULL THEN
+        v_definition := pg_get_functiondef(v_guard);
+        IF position('quickbite.internal_order_tx' IN v_definition) = 0 THEN
+          v_definition := regexp_replace(
+            v_definition,
+            E'\\\\mBEGIN\\\\M',
+            E'BEGIN\\n  IF current_setting(''quickbite.internal_order_tx'', true) = ''1'' THEN RETURN NEW; END IF;',
+            'i'
+          );
+          EXECUTE v_definition;
+        END IF;
+      END IF;
+    END
+    $e2e$;
+  `);
+
+  const internalOrderGuard = await client.query(`
+    SELECT
+      position('quickbite.internal_order_tx' IN pg_get_functiondef(
+        'public.create_order_with_recess_tx(uuid,text,text,text,text,integer,text,jsonb,text,uuid,uuid,date)'::regprocedure
+      )) > 0 AS rpc_has_internal_marker,
+      position('quickbite.internal_order_tx' IN pg_get_functiondef(
+        'public.student_can_update_order_notes_only()'::regprocedure
+      )) > 0 AS guard_has_internal_marker
+  `);
+  if (!internalOrderGuard.rows[0]?.rpc_has_internal_marker || !internalOrderGuard.rows[0]?.guard_has_internal_marker) {
+    throw new Error('Local E2E order transaction guard is missing its internal transaction marker.');
+  }
+  console.log('Validated transaction-local order creation bypass without weakening student update restrictions.');
 
   const seed = await readFile(path.join(projectRoot, 'supabase', 'seed.sql'), 'utf8');
   await client.query(seed);
