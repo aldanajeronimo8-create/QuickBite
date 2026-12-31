@@ -93,6 +93,16 @@ function prepareLocalMigration(filename, source) {
       );
   }
 
+  if (filename === '20260903043243_connect_rate_limit_hook_and_disable_legacy_password_rpcs.sql') {
+    prepared = prepared.replace(
+      /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
+      (_match, statement, signature) => {
+        const escapedStatement = statement.replaceAll("'", "''");
+        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+      },
+    );
+  }
+
   return prepared;
 }
 
