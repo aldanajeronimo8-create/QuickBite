@@ -47,10 +47,15 @@ function prepareLocalMigration(filename, source) {
     return '';
   }
 
-  return source.replace(
-    /INSERT INTO public\.protected_admins\s*\(email,\s*full_name\)[\s\S]*?ON CONFLICT\s*\(email\)\s+DO UPDATE\s+SET\s+full_name\s*=\s*EXCLUDED\.full_name\s*;/gi,
-    '-- Production protected-account rows are omitted from synthetic local E2E data.',
-  );
+  return source
+    .replace(
+      /INSERT INTO public\.protected_admins\s*\(email,\s*full_name\)[\s\S]*?ON CONFLICT\s*\(email\)\s+DO UPDATE\s+SET\s+full_name\s*=\s*EXCLUDED\.full_name\s*;/gi,
+      '-- Production protected-account rows are omitted from synthetic local E2E data.',
+    )
+    .replace(
+      /REVOKE ALL ON FUNCTION public\.record_health_check\(TEXT, TEXT, INTEGER, JSONB\) FROM PUBLIC, anon, authenticated;/i,
+      '-- Skip an obsolete revoke for a compatibility function absent from tracked migrations.',
+    );
 }
 
 if (migrationFiles.length === 0) {
