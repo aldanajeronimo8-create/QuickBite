@@ -2,7 +2,7 @@ import { test, expect, type Page } from './auth-fixture';
 
 async function openAdminAccess(page: Page) {
   await page.goto('/login');
-  const logo = page.getByRole('button', { name: 'QuickBite', exact: true });
+  const logo = page.getByRole('button', { name: 'Ritena', exact: true });
   await expect(logo).toBeVisible();
   const box = await logo.boundingBox();
   expect(box).not.toBeNull();
