@@ -123,11 +123,11 @@ jobs:
           echo "::add-mask::$ANON_KEY"
           echo "::add-mask::$SERVICE_ROLE_KEY"
           {
-            printf 'VITE_SUPABASE_URL=%s\\n' "$API_URL"
-            printf 'VITE_SUPABASE_ANON_KEY=%s\\n' "$ANON_KEY"
-            printf 'VITE_API_BASE_URL=%s\\n' "$API_URL/functions/v1/server"
-            printf 'SUPABASE_SERVICE_ROLE_KEY=%s\\n' "$SERVICE_ROLE_KEY"
-            printf 'SUPABASE_LOCAL_DB_URL=%s\\n' "$DB_URL"
+            printf 'VITE_SUPABASE_URL=%s\n' "$API_URL"
+            printf 'VITE_SUPABASE_ANON_KEY=%s\n' "$ANON_KEY"
+            printf 'VITE_API_BASE_URL=%s\n' "$API_URL/functions/v1/server"
+            printf 'SUPABASE_SERVICE_ROLE_KEY=%s\n' "$SERVICE_ROLE_KEY"
+            printf 'SUPABASE_LOCAL_DB_URL=%s\n' "$DB_URL"
           } >> "$GITHUB_ENV"
 
       - name: Apply migrations and synthetic fixtures locally
