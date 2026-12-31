@@ -1,0 +1,11 @@
+# Supabase
+
+This directory holds the local configuration for your Supabase project, migrations, functions, and synthetic E2E seed data. Commit it to version control, but leave out local CLI state such as `.temp/` and any file with secrets, like `functions/.env`.
+
+The E2E workflow starts an isolated local Supabase stack, applies the migration files in filename order with a local-only database script, loads `seed.sql`, and serves the `server` Edge Function locally. The script refuses database URLs outside `127.0.0.1:54322/postgres`. Applying migrations from the script avoids relying on duplicate migration version prefixes already present in the repository; those filenames are left unchanged so hosted migration history is not rewritten.
+
+To prepare local E2E data manually, run `supabase start`, export the `DB_URL` from `supabase status --output env` as `SUPABASE_LOCAL_DB_URL`, then run `pnpm e2e:local:prepare`. The seed contains synthetic records only.
+
+Run `supabase --help` to see what the CLI can do, or read the [local development guide](https://supabase.com/docs/guides/local-development).
+
+[Supabase](https://supabase.com) is an open source Postgres development platform.
