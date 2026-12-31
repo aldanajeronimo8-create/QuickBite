@@ -64,9 +64,9 @@ jobs:
     # 120 Playwright tests run serially with up to 2 retries; the previous 20m cap killed valid runs mid-suite.
     timeout-minutes: 45
     env:
-      VITE_SUPABASE_URL: https://arvvkukyvcqxyqkvqmaf.supabase.co
+      VITE_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY }}
-      VITE_API_BASE_URL: https://arvvkukyvcqxyqkvqmaf.supabase.co/functions/v1/server
+      VITE_API_BASE_URL: ${{ secrets.E2E_API_BASE_URL }}
       VITE_RUNTIME_MODE: supabase
       VITE_PUBLIC_APP_URL: http://127.0.0.1:4173
       PLAYWRIGHT_E2E_EMAIL: ${{ secrets.PLAYWRIGHT_E2E_EMAIL }}
@@ -104,9 +104,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$VITE_SUPABASE_URL" = "https://arvvkukyvcqxyqkvqmaf.supabase.co" || { echo "E2E URL is not the approved destination project"; exit 1; }
-          test "$VITE_SUPABASE_URL" != "https://cczbbqxunygcowqfrqdm.supabase.co" || { echo "Refusing to run mutating E2E against the source project"; exit 1; }
-          test "$VITE_API_BASE_URL" = "https://arvvkukyvcqxyqkvqmaf.supabase.co/functions/v1/server" || { echo "Refusing E2E without the approved destination API"; exit 1; }
+          test -n "$VITE_SUPABASE_URL" || { echo "E2E_SUPABASE_URL is missing; configure a dedicated staging Supabase project"; exit 1; }
+          test -n "$VITE_API_BASE_URL" || { echo "E2E_API_BASE_URL is missing; configure the staging Edge Function URL"; exit 1; }
+          test "$VITE_SUPABASE_URL" != "https://arvvkukyvcqxyqkvqmaf.supabase.co" || { echo "Refusing to run mutating E2E against the production Supabase project"; exit 1; }
+          test "$VITE_SUPABASE_URL" != "https://cczbbqxunygcowqfrqdm.supabase.co" || { echo "Refusing to run mutating E2E against the retired source project"; exit 1; }
+          test "$VITE_API_BASE_URL" = "${VITE_SUPABASE_URL}/functions/v1/server" || { echo "E2E API URL must match the dedicated staging Supabase project"; exit 1; }
           test -n "${VITE_SUPABASE_ANON_KEY}" || { echo "E2E_SUPABASE_ANON_KEY is missing"; exit 1; }
           test -n "${PLAYWRIGHT_E2E_EMAIL}" || { echo "PLAYWRIGHT_E2E_EMAIL is missing"; exit 1; }
           test -n "${PLAYWRIGHT_E2E_PASSWORD}" || { echo "PLAYWRIGHT_E2E_PASSWORD is missing"; exit 1; }
