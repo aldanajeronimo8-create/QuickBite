@@ -61,21 +61,17 @@ jobs:
   e2e:
     name: E2E
     runs-on: ubuntu-latest
-    # 120 Playwright tests run serially with up to 2 retries; the previous 20m cap killed valid runs mid-suite.
+    # E2E mutates only an ephemeral local Supabase stack built from migrations and synthetic fixtures.
     timeout-minutes: 45
     env:
-      VITE_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
-      VITE_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY }}
-      VITE_API_BASE_URL: ${{ secrets.E2E_API_BASE_URL }}
       VITE_RUNTIME_MODE: supabase
       VITE_PUBLIC_APP_URL: http://127.0.0.1:4173
-      PLAYWRIGHT_E2E_EMAIL: ${{ secrets.PLAYWRIGHT_E2E_EMAIL }}
-      PLAYWRIGHT_E2E_PASSWORD: ${{ secrets.PLAYWRIGHT_E2E_PASSWORD }}
-      PLAYWRIGHT_ADMIN_EMAIL: ${{ secrets.PLAYWRIGHT_ADMIN_EMAIL }}
-      PLAYWRIGHT_ADMIN_PASSWORD: ${{ secrets.PLAYWRIGHT_ADMIN_PASSWORD }}
-      PLAYWRIGHT_PARENT_EMAIL: ${{ secrets.PLAYWRIGHT_PARENT_EMAIL }}
-      PLAYWRIGHT_PARENT_PASSWORD: ${{ secrets.PLAYWRIGHT_PARENT_PASSWORD }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.E2E_SUPABASE_SERVICE_ROLE_KEY }}
+      PLAYWRIGHT_E2E_EMAIL: e2e-student@example.invalid
+      PLAYWRIGHT_E2E_PASSWORD: Local-E2E-Student-Only-2026!
+      PLAYWRIGHT_ADMIN_EMAIL: e2e-admin@example.invalid
+      PLAYWRIGHT_ADMIN_PASSWORD: Local-E2E-Admin-Only-2026!
+      PLAYWRIGHT_PARENT_EMAIL: e2e-parent@example.invalid
+      PLAYWRIGHT_PARENT_PASSWORD: Local-E2E-Parent-Only-2026!
       CI: true
       VITE_E2E_AUTH_AUTO_REFRESH: 'false'
     steps:
@@ -97,26 +93,74 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install Playwright browsers
-        run: pnpm exec playwright install --with-deps chromium
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          version: ^3.0.0
+
+      - name: Start isolated local Supabase
+        run: supabase start
+
+      - name: Export local E2E configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          env_file="$RUNNER_TEMP/supabase-local.env"
+          supabase status --output env > "$env_file"
+          set -a
+          source "$env_file"
+          set +a
+
+          : "${API_URL:?Supabase CLI did not return API_URL}"
+          : "${DB_URL:?Supabase CLI did not return DB_URL}"
+          : "${ANON_KEY:?Supabase CLI did not return ANON_KEY}"
+          : "${SERVICE_ROLE_KEY:?Supabase CLI did not return SERVICE_ROLE_KEY}"
+          echo "::add-mask::$ANON_KEY"
+          echo "::add-mask::$SERVICE_ROLE_KEY"
+          {
+            printf 'VITE_SUPABASE_URL=%s\n' "$API_URL"
+            printf 'VITE_SUPABASE_ANON_KEY=%s\n' "$ANON_KEY"
+            printf 'VITE_API_BASE_URL=%s/functions/v1/server\n' "$API_URL"
+            printf 'SUPABASE_SERVICE_ROLE_KEY=%s\n' "$SERVICE_ROLE_KEY"
+            printf 'SUPABASE_LOCAL_DB_URL=%s\n' "$DB_URL"
+          } >> "$GITHUB_ENV"
+
+      - name: Apply migrations and synthetic fixtures locally
+        run: pnpm e2e:local:prepare
 
       - name: Validate E2E configuration
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$VITE_SUPABASE_URL" || { echo "E2E_SUPABASE_URL is missing; configure a dedicated staging Supabase project"; exit 1; }
-          test -n "$VITE_API_BASE_URL" || { echo "E2E_API_BASE_URL is missing; configure the staging Edge Function URL"; exit 1; }
-          test "$VITE_SUPABASE_URL" != "https://arvvkukyvcqxyqkvqmaf.supabase.co" || { echo "Refusing to run mutating E2E against the production Supabase project"; exit 1; }
-          test "$VITE_SUPABASE_URL" != "https://cczbbqxunygcowqfrqdm.supabase.co" || { echo "Refusing to run mutating E2E against the retired source project"; exit 1; }
-          test "$VITE_API_BASE_URL" = "${VITE_SUPABASE_URL}/functions/v1/server" || { echo "E2E API URL must match the dedicated staging Supabase project"; exit 1; }
-          test -n "${VITE_SUPABASE_ANON_KEY}" || { echo "E2E_SUPABASE_ANON_KEY is missing"; exit 1; }
-          test -n "${PLAYWRIGHT_E2E_EMAIL}" || { echo "PLAYWRIGHT_E2E_EMAIL is missing"; exit 1; }
-          test -n "${PLAYWRIGHT_E2E_PASSWORD}" || { echo "PLAYWRIGHT_E2E_PASSWORD is missing"; exit 1; }
-          test -n "${PLAYWRIGHT_PARENT_EMAIL}" || { echo "PLAYWRIGHT_PARENT_EMAIL is missing"; exit 1; }
-          test -n "${PLAYWRIGHT_PARENT_PASSWORD}" || { echo "PLAYWRIGHT_PARENT_PASSWORD is missing"; exit 1; }
-          test -n "${PLAYWRIGHT_ADMIN_EMAIL}" || { echo "PLAYWRIGHT_ADMIN_EMAIL is missing"; exit 1; }
-          test -n "${PLAYWRIGHT_ADMIN_PASSWORD}" || { echo "PLAYWRIGHT_ADMIN_PASSWORD is missing"; exit 1; }
-          test -n "${SUPABASE_SERVICE_ROLE_KEY}" || { echo "E2E_SUPABASE_SERVICE_ROLE_KEY is missing"; exit 1; }
+          test "$VITE_SUPABASE_URL" = "http://127.0.0.1:54321" || { echo "Refusing E2E target outside the isolated local Supabase stack"; exit 1; }
+          test "$VITE_API_BASE_URL" = "http://127.0.0.1:54321/functions/v1/server" || { echo "Refusing E2E API outside the isolated local Supabase stack"; exit 1; }
+          test -n "$VITE_SUPABASE_ANON_KEY" || { echo "Local Supabase anon key is missing"; exit 1; }
+          test -n "$SUPABASE_SERVICE_ROLE_KEY" || { echo "Local Supabase service role key is missing"; exit 1; }
+
+      - name: Serve local Edge Function
+        shell: bash
+        run: |
+          set -euo pipefail
+          log_file="$RUNNER_TEMP/e2e-edge-function.log"
+          nohup supabase functions serve server --no-verify-jwt > "$log_file" 2>&1 &
+          server_pid=$!
+          for attempt in {1..60}; do
+            if curl --fail --silent "$VITE_API_BASE_URL/api/health" > /dev/null; then
+              exit 0
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat "$log_file"
+              echo "Local server Edge Function exited before becoming healthy."
+              exit 1
+            fi
+            sleep 1
+          done
+          cat "$log_file"
+          echo "Local server Edge Function did not become healthy within 60 seconds."
+          exit 1
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium
 
       - name: Provision E2E user
         run: node scripts/ensure-e2e-user.mjs
