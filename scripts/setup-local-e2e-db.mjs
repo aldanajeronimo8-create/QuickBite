@@ -48,7 +48,7 @@ function prepareLocalMigration(filename, source) {
     return '';
   }
 
-  return source
+  let prepared = source
     .replace(
       /INSERT INTO public\.protected_admins\s*\(email,\s*full_name\)[\s\S]*?ON CONFLICT\s*\(email\)\s+DO UPDATE\s+SET\s+full_name\s*=\s*EXCLUDED\.full_name\s*;/gi,
       '-- Production protected-account rows are omitted from synthetic local E2E data.',
@@ -57,6 +57,18 @@ function prepareLocalMigration(filename, source) {
       /REVOKE ALL ON FUNCTION public\.(?:record_health_check\(TEXT, TEXT, INTEGER, JSONB\)|record_system_audit\(TEXT, TEXT, TEXT, TEXT, JSONB\)) FROM PUBLIC, anon, authenticated;/gi,
       '-- Skip obsolete revokes for compatibility functions absent from tracked migrations.',
     );
+
+  if (filename === '20260902123624_harden_function_api_permissions_and_search_paths_v3.sql') {
+    prepared = prepared.replace(
+      /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
+      (_match, statement, signature) => {
+        const escapedStatement = statement.replaceAll("'", "''");
+        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+      },
+    );
+  }
+
+  return prepared;
 }
 
 if (migrationFiles.length === 0) {
