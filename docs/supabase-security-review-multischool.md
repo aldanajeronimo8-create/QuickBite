@@ -57,3 +57,19 @@ This function is callable by `anon` and returns whether a supplied active family
 ## Safety
 
 This review performed read-only catalog/function/Edge Function inspection. It did not change production schema, policies, functions, Storage, Realtime, Auth settings or Edge Function deployments. No paid Supabase branch or staging project was created.
+
+## Targeted review of the remaining callable SECURITY DEFINER surface
+
+A read-only source scan of the 84 authenticated-callable functions found 77 whose definitions contain an obvious `auth.uid()`, `auth.jwt()`, `is_admin()` or `has_role()` reference. This is only a triage heuristic, not proof that the guard is correct. Seven functions did not contain one of those obvious markers and were inspected separately:
+
+- `get_order_window_status(uuid)`: returns pickup-slot details and order counts, with no explicit actor check. It may be intentionally readable to signed-in users, but its counts are global today and would aggregate across schools after tenancy is introduced. Scope counts to a school and verify membership before tenant rollout.
+- `get_order_windows_enabled()`: returns a global configuration boolean. Decide whether order-window settings remain platform-global or become school-owned.
+- `get_student_ingredient_blocks(uuid)`: delegates authorization to `can_manage_student_food(p_student_user_id)`. Review that helper and make sure its relationship check becomes school-aware.
+- `get_student_recess_status()`: derives the effective student and checks the profile role. Its section/schedule lookup is not school-scoped yet.
+- `list_product_allergens(uuid)`: exposes allergens for any supplied product ID. This may be acceptable for the current public catalog, but must verify the caller's school/catalog access once products become tenant-owned.
+- `qb_products_available_for_current_student()`: derives the effective student and returns a dietary-block boolean. Verify authenticated context and school scope before tenant rollout.
+- `validate_student_link_code(text)`: described above; public boolean validity oracle.
+
+These seven functions are priority candidates for tenant-aware tests. Do not change them simply because the heuristic did not find an explicit `auth.uid()`: several are deliberately public-read or delegate authorization to another helper. Review the helper bodies, product/order school context and intended client call sites first.
+
+The 77 functions with an obvious actor/role marker still require manual review for authorization of the *target* school and row. A global `is_admin()` check is not a school-admin check, and an `auth.uid()` check does not prove that a user belongs to the row's school.
