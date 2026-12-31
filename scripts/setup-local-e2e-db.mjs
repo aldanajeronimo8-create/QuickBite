@@ -183,6 +183,8 @@ try {
 
   // Historical migration snapshots can lag the current transaction-safe order RPC.
   // Repair only the ephemeral local E2E database, preserving each function's body.
+  // Use SQL concatenation for the newline so the regex and replacement are not
+  // affected by JavaScript/SQL escape-layer differences.
   await client.query(`
     DO $e2e$
     DECLARE
@@ -199,8 +201,8 @@ try {
         IF position('quickbite.internal_order_tx' IN v_definition) = 0 THEN
           v_definition := regexp_replace(
             v_definition,
-            E'\\\\mBEGIN\\\\M',
-            E'BEGIN\\n  PERFORM set_config(''quickbite.internal_order_tx'', ''1'', true);',
+            '\\mBEGIN\\M',
+            'BEGIN' || chr(10) || '  PERFORM set_config(''quickbite.internal_order_tx'', ''1'', true);',
             'i'
           );
           EXECUTE v_definition;
@@ -212,8 +214,8 @@ try {
         IF position('quickbite.internal_order_tx' IN v_definition) = 0 THEN
           v_definition := regexp_replace(
             v_definition,
-            E'\\\\mBEGIN\\\\M',
-            E'BEGIN\\n  IF current_setting(''quickbite.internal_order_tx'', true) = ''1'' THEN RETURN NEW; END IF;',
+            '\\mBEGIN\\M',
+            'BEGIN' || chr(10) || '  IF current_setting(''quickbite.internal_order_tx'', true) = ''1'' THEN RETURN NEW; END IF;',
             'i'
           );
           EXECUTE v_definition;
