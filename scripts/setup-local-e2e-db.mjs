@@ -75,6 +75,24 @@ function prepareLocalMigration(filename, source) {
     );
   }
 
+  if (filename === '20260902125004_harden_admin_views_and_sensitive_api_exposure_v1.sql') {
+    prepared = prepared
+      .replace(
+        /(ALTER\s+VIEW\s+(public\.[A-Za-z0-9_]+)\s+SET\s+\([^;]+\);)/gi,
+        (_match, statement, relation) => {
+          const escapedStatement = statement.replaceAll("'", "''");
+          return `DO $$ BEGIN IF to_regclass('${relation}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+        },
+      )
+      .replace(
+        /(REVOKE\s+SELECT\s+ON\s+TABLE\s+(public\.[A-Za-z0-9_]+)\s+FROM\s+anon;)/gi,
+        (_match, statement, relation) => {
+          const escapedStatement = statement.replaceAll("'", "''");
+          return `DO $$ BEGIN IF to_regclass('${relation}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+        },
+      );
+  }
+
   return prepared;
 }
 
