@@ -45,7 +45,8 @@ if (initialSchemaBoundaryIndex === -1) {
 const orderedMigrationFiles = [
   ...migrationFiles.slice(0, initialSchemaBoundaryIndex + 1),
   ...earlyDependencyMigrations,
-  ...migrationFiles.slice(initialSchemaBoundaryIndex + 1)
+  ...migrationFiles
+    .slice(initialSchemaBoundaryIndex + 1)
     .filter((filename) => !earlyDependencyMigrations.includes(filename)),
 ];
 
@@ -65,7 +66,9 @@ try {
 
   const seed = await readFile(path.join(projectRoot, 'supabase', 'seed.sql'), 'utf8');
   await client.query(seed);
-  console.log(`Applied ${orderedMigrationFiles.length} local migrations and synthetic E2E seed data.`);
+  console.log(
+    `Applied ${orderedMigrationFiles.length} local migrations and synthetic E2E seed data.`,
+  );
 } finally {
   await client.end();
 }
