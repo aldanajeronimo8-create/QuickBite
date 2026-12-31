@@ -128,6 +128,16 @@ function prepareLocalMigration(filename, source) {
       );
   }
 
+  if (filename === '20260903043736_phase2_cleanup_anon_rpc_warnings.sql') {
+    prepared = prepared.replace(
+      /((?:GRANT|REVOKE)\s+[^;]*?\s+ON\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+(?:TO|FROM)\s+[^;]+;)/gi,
+      (_match, statement, signature) => {
+        const escapedStatement = statement.replaceAll("'", "''");
+        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+      },
+    );
+  }
+
   return prepared;
 }
 
