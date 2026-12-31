@@ -5,7 +5,8 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS student_code TEXT;
 
 ALTER TABLE public.student_data_consents
-  ADD COLUMN IF NOT EXISTS data_categories TEXT[] NOT NULL DEFAULT '{}';
+  ADD COLUMN IF NOT EXISTS data_categories TEXT[] NOT NULL DEFAULT '{}',
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE TABLE IF NOT EXISTS public.parent_student_links (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
