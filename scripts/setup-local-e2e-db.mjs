@@ -29,11 +29,29 @@ const migrationFiles = (await readdir(migrationsDirectory))
   .filter((name) => /^\d+_.+\.sql$/.test(name))
   .sort();
 
-// This historical migration is timestamped after the first loyalty migration,
-// even though loyalty adds a constraint to the notifications table it creates.
-const earlyDependencyMigrations = ['20260829201853_order_status_notifications.sql'];
+// These historical migrations are timestamped after files that depend on them.
+const earlyDependencyMigrations = [
+  '20260829201853_order_status_notifications.sql',
+  '20260710000003_protected_admins.sql',
+];
 const initialSchemaBoundary = '20260709000003_admin_product_crud_and_password.sql';
 const initialSchemaBoundaryIndex = migrationFiles.indexOf(initialSchemaBoundary);
+const protectedAdminFixtureOnlyMigrations = new Set([
+  '20260710000001_correct_protected_admin_email.sql',
+  '20260902184000_protect_e2e_verification_account.sql',
+]);
+
+function prepareLocalMigration(filename, source) {
+  if (protectedAdminFixtureOnlyMigrations.has(filename)) {
+    console.log(`Skipped production protected-account fixture data from ${filename}`);
+    return '';
+  }
+
+  return source.replace(
+    /INSERT INTO public\.protected_admins\s*\(email,\s*full_name\)[\s\S]*?ON CONFLICT\s*\(email\)\s+DO UPDATE\s+SET\s+full_name\s*=\s*EXCLUDED\.full_name\s*;/gi,
+    '-- Production protected-account rows are omitted from synthetic local E2E data.',
+  );
+}
 
 if (migrationFiles.length === 0) {
   throw new Error('No SQL migrations were found for the local E2E database.');
@@ -55,7 +73,9 @@ await client.connect();
 
 try {
   for (const filename of orderedMigrationFiles) {
-    const sql = await readFile(path.join(migrationsDirectory, filename), 'utf8');
+    const source = await readFile(path.join(migrationsDirectory, filename), 'utf8');
+    const sql = prepareLocalMigration(filename, source);
+    if (!sql.trim()) continue;
     try {
       await client.query(sql);
     } catch (error) {
