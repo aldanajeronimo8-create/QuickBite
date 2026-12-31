@@ -39,7 +39,7 @@ Los comandos de desarrollo usan Vite con una capa temporal de compatibilidad par
 
 ## Que se corrigio
 
-El ZIP original venia con un `package-lock.json` generado en un entorno privado que apuntaba a:
+El archivo original del proyecto traia un `package-lock.json` generado en un entorno privado que apuntaba a:
 
 ```text
 un registro interno no accesible desde internet
