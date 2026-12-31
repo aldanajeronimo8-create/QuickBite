@@ -183,6 +183,24 @@ try {
 
   const seed = await readFile(path.join(projectRoot, 'supabase', 'seed.sql'), 'utf8');
   await client.query(seed);
+
+  const preRequestHook = await client.query(
+    `SELECT to_regprocedure('public.db_pre_request()') IS NOT NULL AS exists`,
+  );
+  if (preRequestHook.rows[0]?.exists) {
+    // Later historical function-hardening migrations can remove the grant
+    // PostgREST needs to run the configured hook under authenticator.
+    await client.query('GRANT EXECUTE ON FUNCTION public.db_pre_request() TO authenticator');
+    await client.query("NOTIFY pgrst, 'reload config'");
+    const permission = await client.query(
+      `SELECT has_function_privilege('authenticator', 'public.db_pre_request()', 'EXECUTE') AS allowed`,
+    );
+    if (!permission.rows[0]?.allowed) {
+      throw new Error('PostgREST authenticator cannot execute public.db_pre_request().');
+    }
+    console.log('Validated PostgREST db_pre_request permission for authenticator.');
+  }
+
   console.log(
     `Applied ${orderedMigrationFiles.length} local migrations and synthetic E2E seed data.`,
   );
