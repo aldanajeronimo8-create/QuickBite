@@ -66,6 +66,13 @@ function prepareLocalMigration(filename, source) {
         return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
       },
     );
+    prepared = prepared.replace(
+      /(ALTER\s+FUNCTION\s+(public\.[A-Za-z0-9_]+\s*\([^;]*?\))\s+SET\s+[^;]+;)/gi,
+      (_match, statement, signature) => {
+        const escapedStatement = statement.replaceAll("'", "''");
+        return `DO $$ BEGIN IF to_regprocedure('${signature}') IS NOT NULL THEN EXECUTE '${escapedStatement}'; END IF; END $$;`;
+      },
+    );
   }
 
   return prepared;
