@@ -126,6 +126,18 @@ function prepareLocalMigration(filename, source) {
     );
   }
 
+  if (filename === '20261012171552_restrict_order_updates_and_login_enumeration.sql') {
+    prepared = prepared.replace(
+      /IF\s+has_function_privilege\('anon',\s*'public\.login_email_exists\(text\)',\s*'EXECUTE'\)\s+OR\s+has_function_privilege\('authenticated',\s*'public\.login_email_exists\(text\)',\s*'EXECUTE'\)\s+THEN\s+RAISE EXCEPTION 'security boundary failed: login_email_exists remains callable by browser roles';\s+END IF;/i,
+      `IF to_regprocedure('public.login_email_exists(text)') IS NOT NULL THEN\n` +
+        `    IF has_function_privilege('anon', 'public.login_email_exists(text)', 'EXECUTE')\n` +
+        `       OR has_function_privilege('authenticated', 'public.login_email_exists(text)', 'EXECUTE') THEN\n` +
+        `      RAISE EXCEPTION 'security boundary failed: login_email_exists remains callable by browser roles';\n` +
+        `    END IF;\n` +
+        `  END IF;`,
+    );
+  }
+
   return prepared;
 }
 
