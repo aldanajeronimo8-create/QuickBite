@@ -104,6 +104,20 @@ CREATE POLICY wallet_topup_requests_select_related
 GRANT SELECT ON public.wallet_accounts, public.wallet_transactions, public.wallet_topup_requests TO authenticated;
 GRANT ALL ON public.wallet_accounts, public.wallet_transactions, public.wallet_topup_requests TO service_role;
 
+-- A later tracked migration creates an allergen RPC without creating its table.
+CREATE TABLE IF NOT EXISTS public.product_allergens (
+  product_id UUID NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+  allergen TEXT NOT NULL CHECK (length(trim(allergen)) BETWEEN 1 AND 120),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (product_id, allergen)
+);
+
+ALTER TABLE public.product_allergens ENABLE ROW LEVEL SECURITY;
+CREATE POLICY product_allergens_select_authenticated
+  ON public.product_allergens FOR SELECT TO authenticated USING (TRUE);
+GRANT SELECT ON public.product_allergens TO authenticated;
+GRANT ALL ON public.product_allergens TO service_role;
+
 -- Several order migrations refer to pickup slots before the table's migration.
 CREATE TABLE IF NOT EXISTS public.pickup_slots (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
