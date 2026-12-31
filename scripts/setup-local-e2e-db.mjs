@@ -32,26 +32,28 @@ const migrationFiles = (await readdir(migrationsDirectory))
 // This historical migration is timestamped after the first loyalty migration,
 // even though loyalty adds a constraint to the notifications table it creates.
 const earlyDependencyMigrations = ['20260829201853_order_status_notifications.sql'];
+const initialSchemaBoundary = '20260709000003_admin_product_crud_and_password.sql';
+const initialSchemaBoundaryIndex = migrationFiles.indexOf(initialSchemaBoundary);
 
 if (migrationFiles.length === 0) {
   throw new Error('No SQL migrations were found for the local E2E database.');
 }
+if (initialSchemaBoundaryIndex === -1) {
+  throw new Error(`Required local E2E schema boundary was not found: ${initialSchemaBoundary}`);
+}
+
+const orderedMigrationFiles = [
+  ...migrationFiles.slice(0, initialSchemaBoundaryIndex + 1),
+  ...earlyDependencyMigrations,
+  ...migrationFiles.slice(initialSchemaBoundaryIndex + 1)
+    .filter((filename) => !earlyDependencyMigrations.includes(filename)),
+];
 
 const client = new Client({ connectionString: databaseUrl, ssl: false });
 await client.connect();
 
 try {
-  for (const filename of earlyDependencyMigrations) {
-    if (!migrationFiles.includes(filename)) {
-      throw new Error(`Required local E2E dependency migration was not found: ${filename}`);
-    }
-    const sql = await readFile(path.join(migrationsDirectory, filename), 'utf8');
-    await client.query(sql);
-    console.log(`Applied early dependency ${filename}`);
-  }
-
-  for (const filename of migrationFiles) {
-    if (earlyDependencyMigrations.includes(filename)) continue;
+  for (const filename of orderedMigrationFiles) {
     const sql = await readFile(path.join(migrationsDirectory, filename), 'utf8');
     try {
       await client.query(sql);
@@ -63,7 +65,7 @@ try {
 
   const seed = await readFile(path.join(projectRoot, 'supabase', 'seed.sql'), 'utf8');
   await client.query(seed);
-  console.log(`Applied ${migrationFiles.length} local migrations and synthetic E2E seed data.`);
+  console.log(`Applied ${orderedMigrationFiles.length} local migrations and synthetic E2E seed data.`);
 } finally {
   await client.end();
 }
