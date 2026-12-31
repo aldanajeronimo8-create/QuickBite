@@ -1,5 +1,9 @@
 -- The tracked migration set uses this table without ever creating it.
 -- Supply only its application schema for the isolated synthetic E2E database.
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS grade TEXT,
+  ADD COLUMN IF NOT EXISTS student_code TEXT;
+
 CREATE TABLE IF NOT EXISTS public.parent_student_links (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   parent_user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
