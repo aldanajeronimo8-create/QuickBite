@@ -56,7 +56,7 @@ export function StudentExperienceLayout() {
         title="Volver a Admin"
         className="group inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 bg-white/90 p-1.5 shadow-md backdrop-blur-xl transition hover:border-blue-300 hover:bg-white hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-blue-400/40 dark:border-slate-700 dark:bg-[#121A2F]/90 dark:hover:bg-[#16243A]"
       >
-        <QuickBiteLogo className="h-full w-full" alt="Administración" />
+        <QuickBiteLogo className="h-full w-full" alt="Ritena — Portal estudiante" />
       </button>
     </div>}
 
