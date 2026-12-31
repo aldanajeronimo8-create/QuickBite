@@ -185,20 +185,30 @@ try {
   await client.query(seed);
 
   const preRequestHook = await client.query(
-    `SELECT to_regprocedure('public.db_pre_request()') IS NOT NULL AS exists`,
+    `SELECT to_regprocedure('quickbite_private.db_pre_request()') IS NOT NULL AS exists`,
   );
   if (preRequestHook.rows[0]?.exists) {
-    // Later historical function-hardening migrations can remove the grant
-    // PostgREST needs to run the configured hook under authenticator.
-    await client.query('GRANT EXECUTE ON FUNCTION public.db_pre_request() TO authenticator');
+    // PostgREST invokes the hook after switching to the request's JWT role.
+    // Keep it in a schema outside the exposed API while allowing that call.
+    await client.query(
+      'GRANT USAGE ON SCHEMA quickbite_private TO authenticator, anon, authenticated, service_role',
+    );
+    await client.query(
+      'GRANT EXECUTE ON FUNCTION quickbite_private.db_pre_request() TO authenticator, anon, authenticated, service_role',
+    );
     await client.query("NOTIFY pgrst, 'reload config'");
     const permission = await client.query(
-      `SELECT has_function_privilege('authenticator', 'public.db_pre_request()', 'EXECUTE') AS allowed`,
+      `SELECT
+        has_function_privilege('authenticator', 'quickbite_private.db_pre_request()', 'EXECUTE')
+        AND has_function_privilege('anon', 'quickbite_private.db_pre_request()', 'EXECUTE')
+        AND has_function_privilege('authenticated', 'quickbite_private.db_pre_request()', 'EXECUTE')
+        AND has_function_privilege('service_role', 'quickbite_private.db_pre_request()', 'EXECUTE')
+        AS allowed`,
     );
     if (!permission.rows[0]?.allowed) {
-      throw new Error('PostgREST authenticator cannot execute public.db_pre_request().');
+      throw new Error('PostgREST request roles cannot execute quickbite_private.db_pre_request().');
     }
-    console.log('Validated PostgREST db_pre_request permission for authenticator.');
+    console.log('Validated PostgREST db_pre_request permissions for request roles.');
   }
 
   console.log(
