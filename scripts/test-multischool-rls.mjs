@@ -113,10 +113,12 @@ try {
     'Browser role unexpectedly has direct write access to school tenancy tables.');
 
   const functionPrivileges = await client.query(
-    "SELECT has_function_privilege('anon', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS anon_can_execute, has_function_privilege('authenticated', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS authenticated_can_execute",
+    "SELECT has_function_privilege('anon', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS anon_can_execute, has_function_privilege('authenticated', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS authenticated_can_execute, has_function_privilege('anon', 'public.validate_student_link_code(text)', 'EXECUTE') AS anon_can_validate_parent_code, has_function_privilege('authenticated', 'public.validate_student_link_code(text)', 'EXECUTE') AS authenticated_can_validate_parent_code",
   );
   assert(!functionPrivileges.rows[0].anon_can_execute && functionPrivileges.rows[0].authenticated_can_execute,
     'School membership helper execute grants are not restricted to authenticated users.');
+  assert(!functionPrivileges.rows[0].anon_can_validate_parent_code && !functionPrivileges.rows[0].authenticated_can_validate_parent_code,
+    'Student link-code validation remains executable by a browser role; the code-enumeration oracle must be closed.');
 
   await client.query("SELECT set_config('request.jwt.claim.sub', '', true)");
   await client.query("SELECT set_config('request.jwt.claims', '{\"role\":\"authenticated\"}', true)");
