@@ -70,3 +70,46 @@ The following was confirmed by `has_function_privilege` in the live catalog:
 ## Verification limitations
 
 The live review inspected function bodies and execute grants for a targeted set of high-impact SECURITY DEFINER functions. It did not prove every call path in the frontend/Edge Functions, nor did it execute adversarial requests against production. The inventory of 84 authenticated-callable SECURITY DEFINER functions still requires a complete dependency/call-site review.
+
+## Full catalog triage of authenticated-callable SECURITY DEFINER functions (2027-01-01)
+
+A second read-only catalog pass enumerated the complete live set using `pg_get_functiondef`, `prosecdef`, and `has_function_privilege('authenticated', oid, 'EXECUTE')`. The result is **84 functions**. A lexical pass over each definition found **zero** references to `school_id`, `school_memberships`, or `has_active_school_membership`. This is expected while the live schema has no tenant columns, but it proves that none of these deployed functions currently enforces school membership.
+
+The following is the complete function-name inventory, grouped by data domain. The grouping is a triage aid based on names and is not a security clearance:
+
+| Domain | Count | Functions |
+|---|---:|---|
+| Catalog, orders and fulfillment | 32 | `admin_adjust_inventory`, `admin_archive_orders`, `admin_create_recess_schedule_with_target`, `admin_delete_recess_schedule_group`, `admin_get_recess_preorder_limit`, `admin_list_order_cancellation_requests`, `admin_list_report_orders`, `admin_mark_order_unclaimed`, `admin_moderate_order_payment`, `admin_save_product_with_nutrition`, `admin_save_weekly_recess_schedule`, `admin_set_order_windows_enabled`, `admin_set_recess_preorder_limit`, `admin_update_order_status`, `admin_upsert_pickup_slot`, `admin_upsert_weekly_recess_schedule`, `create_order_tx`, `create_order_with_recess_tx`, `get_order_window_status`, `get_order_windows_enabled`, `get_repeat_order`, `get_student_preorder_options`, `get_student_recess_production_turns`, `get_student_recess_status`, `list_admin_orders`, `list_product_allergens`, `qb_products_available_for_current_student`, `request_order_cancellation`, `request_order_item_cancellation`, `reset_all_orders`, `review_order_cancellation`, `submit_product_review` |
+| Family and student | 21 | `admin_list_student_data_consents`, `can_manage_student_food`, `clear_parent_active_student`, `complete_pending_parent_registration`, `complete_pending_student_registration`, `create_student_profile_with_consent`, `effective_student_user_id`, `get_or_create_student_code`, `get_parent_family_dashboard`, `get_parent_food_controls`, `get_parent_spending_limit`, `get_parent_student_spending_summary`, `get_student_ingredient_blocks`, `is_linked_parent`, `link_parent_to_student`, `set_parent_active_student`, `set_parent_food_block`, `set_parent_spending_limits`, `set_student_ingredient_block`, `update_student_profile`, `validate_student_link_code` |
+| Finance and loyalty | 6 | `admin_approve_wallet_topup`, `admin_get_loyalty_settings`, `admin_list_loyalty_redemptions`, `list_admin_wallet_topup_requests`, `reject_wallet_topup`, `request_wallet_topup` |
+| Identity and administration | 18 | `admin_delete_users`, `admin_list_audit_events`, `admin_list_users`, `admin_list_users_with_academics`, `admin_manage_user`, `admin_manage_user_with_academics`, `admin_set_low_balance_threshold`, `admin_set_user_active`, `begin_protected_admin_credential_password_change`, `can_use_protected_account`, `finish_protected_admin_credential_password_change`, `get_admin_dashboard_intelligence`, `is_admin`, `is_staff`, `is_staff_or_admin`, `list_protected_admin_emails`, `mark_admin_notifications_read`, `run_admin_health_check` |
+| Platform operations | 5 | `db_pre_request`, `get_system_health_summary`, `get_system_operational_snapshot`, `mark_notifications_read`, `write_system_audit_event` |
+| Global preferences | 2 | `get_my_theme_preference`, `set_my_theme_preference` |
+
+### Automated lexical triage (not a proof of authorization)
+
+| Domain | Total | Definitions with school reference | No direct `auth.uid()` / `auth.jwt()` text | With global-role helper text | With write SQL |
+|---|---:|---:|---:|---:|---:|
+| Catalog, orders and fulfillment | 32 | 0 | 8 | 22 | 20 |
+| Family and student | 21 | 0 | 3 | 7 | 11 |
+| Finance and loyalty | 6 | 0 | 0 | 6 | 3 |
+| Identity and administration | 18 | 0 | 8 | 16 | 8 |
+| Platform operations | 5 | 0 | 2 | 3 | 2 |
+| Global preferences | 2 | 0 | 0 | 0 | 1 |
+| **Total** | **84** | **0** | **21** | **54** | **45** |
+
+These lexical flags are deliberately conservative triage signals. A function may enforce identity through a helper or a called function even if its own definition does not mention `auth.uid()`; likewise, a global-role helper does not prove that the target row belongs to the caller's school. The 45 write-SQL count is a text scan, not a complete side-effect analysis: dynamic SQL, called functions and triggers require dependency tracing.
+
+### Prioritized function-by-function review queue
+
+The first implementation wave must cover the following call families before a school can safely use the corresponding domain:
+
+1. **Checkout and catalog:** `create_order_tx`, `create_order_with_recess_tx`, `qb_products_available_for_current_student`, `list_product_allergens`, `get_student_preorder_options`, `get_student_recess_status`, `get_student_recess_production_turns`, `get_order_window_status`, `get_order_windows_enabled`, `get_repeat_order`.
+2. **School admin and staff operations:** all `admin_*` data-management functions listed above, plus any staff RPCs that are not in this SECURITY DEFINER count and must be inventoried separately. Replace global admin authorization only after a school-admin/platform-operator policy is designed.
+3. **Parent and student data:** all 21 family/student functions listed above. Preserve parent-child relationship authorization in addition to same-school membership; code redemption must establish/validate school context atomically.
+4. **Money and rewards:** all six finance/loyalty functions. Wallet ownership, request, transaction, order and refund school IDs must be the same before any balance mutation.
+5. **Cross-school reporting and notifications:** audit, dashboard, report, admin list, health and notification functions. Separate platform-wide operations from school-scoped data and require an explicit audited platform operator for cross-school views.
+
+### Next required evidence
+
+For every function in the inventory, the final clearance record must contain: exact signature and overload; browser/server callers; execute grants; direct and transitive table reads/writes; authorization helper chain; tenant resolution rule; target-row and bulk-ID validation; lock/transaction semantics; and a negative cross-school test. No function is cleared by this lexical scan. No production function or grant was changed by this review.
