@@ -120,7 +120,7 @@ test.describe('critical functional flows @student', () => {
     const parentEmail = `parent-redeem-${randomUUID()}@example.invalid`;
     const password = 'RitenaParentTest!2027';
     await page.goto('/register-parent');
-    await page.getByPlaceholder('QB-XXXXXXXX').fill(invalidCode);
+    await page.getByPlaceholder('QB-XXXXXXXXXXXXXXXX').fill(invalidCode);
     await page.getByPlaceholder('Tu nombre completo').fill('Acudiente E2E');
     await page.getByPlaceholder('tu@correo.com').fill(parentEmail);
     await page.locator('input[type="password"]').nth(0).fill(password);
@@ -132,7 +132,7 @@ test.describe('critical functional flows @student', () => {
     if (noPrematureProfile.error) throw noPrematureProfile.error;
     expect(noPrematureProfile.data).toBeNull();
 
-    await page.getByPlaceholder('QB-XXXXXXXX').fill(validCode);
+    await page.getByPlaceholder('QB-XXXXXXXXXXXXXXXX').fill(validCode);
     await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
     await page.waitForURL((current) => current.pathname === '/parent/family', { timeout: 30_000 });
 
