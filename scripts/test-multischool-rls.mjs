@@ -113,7 +113,7 @@ try {
     'Browser role unexpectedly has direct write access to school tenancy tables.');
 
   const functionPrivileges = await client.query(
-    "SELECT has_function_privilege('anon', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS anon_can_execute, has_function_privilege('authenticated', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS authenticated_can_execute, has_function_privilege('anon', 'public.validate_student_link_code(text)', 'EXECUTE') AS anon_can_validate_parent_code, has_function_privilege('authenticated', 'public.validate_student_link_code(text)', 'EXECUTE') AS authenticated_can_validate_parent_code",
+    "SELECT has_function_privilege('anon', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS anon_can_execute, has_function_privilege('authenticated', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS authenticated_can_execute, CASE WHEN to_regprocedure('public.validate_student_link_code(text)') IS NULL THEN false ELSE has_function_privilege('anon', 'public.validate_student_link_code(text)', 'EXECUTE') END AS anon_can_validate_parent_code, CASE WHEN to_regprocedure('public.validate_student_link_code(text)') IS NULL THEN false ELSE has_function_privilege('authenticated', 'public.validate_student_link_code(text)', 'EXECUTE') END AS authenticated_can_validate_parent_code",
   );
   assert(!functionPrivileges.rows[0].anon_can_execute && functionPrivileges.rows[0].authenticated_can_execute,
     'School membership helper execute grants are not restricted to authenticated users.');
