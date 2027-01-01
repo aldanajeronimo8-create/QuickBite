@@ -201,6 +201,84 @@ test.describe('critical functional flows @student', () => {
     if (profileAfterFailedRedemption.error) throw profileAfterFailedRedemption.error;
     expect(profileAfterFailedRedemption.data.full_name).toBe('Acudiente E2E');
 
+    // Two different parents race to claim the last available family slot using
+    // distinct valid codes. The student-row lock must serialize the limit check.
+    const concurrentParentEmails = [
+      `parent-race-a-${randomUUID()}@example.invalid`,
+      `parent-race-b-${randomUUID()}@example.invalid`,
+    ];
+    const concurrentParents = await Promise.all(concurrentParentEmails.map((email) =>
+      adminDb.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: 'Acudiente concurrente', role: 'parent' },
+      }),
+    ));
+    for (const result of concurrentParents) {
+      if (result.error) throw result.error;
+    }
+
+    const concurrentCodes = [makeCode(), makeCode()];
+    const concurrentCodeInsert = await adminDb.from('family_link_codes').insert(
+      concurrentCodes.map((code) => ({
+        student_user_id: studentResult.data.id,
+        code,
+        expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      })),
+    );
+    if (concurrentCodeInsert.error) throw concurrentCodeInsert.error;
+
+    const concurrentClients = await Promise.all(concurrentParents.map(async (result) => {
+      const client = createClient(url, anonKey, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      const signIn = await client.auth.signInWithPassword({
+        email: result.data.user.email!,
+        password,
+      });
+      if (signIn.error || !signIn.data.session) {
+        throw signIn.error ?? new Error('Could not establish a concurrent parent session.');
+      }
+      return client;
+    }));
+    const concurrentRedemptions = await Promise.all(concurrentClients.map((client, index) =>
+      client.rpc('complete_parent_registration', {
+        p_student_code: concurrentCodes[index],
+        p_relationship: 'Acudiente',
+      }),
+    ));
+    const successfulRedemptions = concurrentRedemptions.filter((result) => !result.error);
+    const rejectedRedemptions = concurrentRedemptions.filter((result) => result.error);
+    expect(successfulRedemptions).toHaveLength(1);
+    expect(rejectedRedemptions).toHaveLength(1);
+    expect(rejectedRedemptions[0].error?.message).toMatch(/student_parent_limit_reached/i);
+
+    const activeFamilyLinks = await adminDb.from('parent_student_links')
+      .select('parent_user_id')
+      .eq('student_user_id', studentResult.data.id)
+      .eq('active', true);
+    if (activeFamilyLinks.error) throw activeFamilyLinks.error;
+    expect(activeFamilyLinks.data).toHaveLength(2);
+
+    const concurrentCodeRows = await adminDb.from('family_link_codes')
+      .select('code,used_at,used_by_parent_user_id')
+      .in('code', concurrentCodes);
+    if (concurrentCodeRows.error) throw concurrentCodeRows.error;
+    expect(concurrentCodeRows.data.filter((row) => row.used_at !== null)).toHaveLength(1);
+    expect(concurrentCodeRows.data.filter((row) => row.used_at === null)).toHaveLength(1);
+
+    const anonClient = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const anonymousRedemption = await anonClient.rpc('complete_parent_registration', {
+      p_student_code: makeCode(),
+      p_relationship: 'Padre',
+    });
+    expect(anonymousRedemption.error?.message).toMatch(/permission denied|not allowed/i);
+
+    await Promise.all(concurrentClients.map((client) => client.auth.signOut()));
+
     await page.getByRole('button', { name: /cerrar sesión/i }).first().click();
     await page.waitForURL((current) => current.pathname === '/login', { timeout: 15_000 });
 
