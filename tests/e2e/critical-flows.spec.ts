@@ -79,7 +79,8 @@ test.describe('critical functional flows @student', () => {
     const anonKey = process.env.VITE_SUPABASE_ANON_KEY;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     const studentEmail = process.env.PLAYWRIGHT_E2E_EMAIL;
-    if (!url || !anonKey || !serviceRoleKey || !studentEmail) {
+    const studentPassword = process.env.PLAYWRIGHT_E2E_PASSWORD;
+    if (!url || !anonKey || !serviceRoleKey || !studentEmail || !studentPassword) {
       throw new Error('Missing Supabase credentials for parent registration security E2E.');
     }
 
@@ -90,16 +91,24 @@ test.describe('critical functional flows @student', () => {
     if (studentResult.error) throw studentResult.error;
     if (!studentResult.data?.id) throw new Error('The synthetic E2E student profile was not found.');
 
+    const studentClient = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const studentSession = await studentClient.auth.signInWithPassword({ email: studentEmail, password: studentPassword });
+    if (studentSession.error || !studentSession.data.session) {
+      throw studentSession.error ?? new Error('Could not establish the synthetic student session for code generation.');
+    }
+    const generatedCode = await studentClient.rpc('get_or_create_student_code', {
+      p_force_new: true,
+      p_student_user_id: null,
+    });
+    if (generatedCode.error) throw generatedCode.error;
+    const validCode = String(generatedCode.data?.code ?? '');
+    expect(validCode).toMatch(/^QB-[A-F0-9]{16}$/);
+
     const makeCode = () => `QB-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
-    const validCode = makeCode();
     const expiredCode = makeCode();
     const invalidCode = makeCode();
-    const validInsert = await adminDb.from('family_link_codes').insert({
-      student_user_id: studentResult.data.id,
-      code: validCode,
-      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-    });
-    if (validInsert.error) throw validInsert.error;
     const expiredInsert = await adminDb.from('family_link_codes').insert({
       student_user_id: studentResult.data.id,
       code: expiredCode,
@@ -181,13 +190,13 @@ test.describe('critical functional flows @student', () => {
     expect(retainedMetadata.data.user?.user_metadata?.pending_student_code).toBe(expiredCode);
 
     const confirmedEmail = `parent-confirmed-${randomUUID()}@example.invalid`;
-    const confirmedCode = makeCode();
-    const confirmedCodeInsert = await adminDb.from('family_link_codes').insert({
-      student_user_id: studentResult.data.id,
-      code: confirmedCode,
-      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    const secondGeneratedCode = await studentClient.rpc('get_or_create_student_code', {
+      p_force_new: true,
+      p_student_user_id: null,
     });
-    if (confirmedCodeInsert.error) throw confirmedCodeInsert.error;
+    if (secondGeneratedCode.error) throw secondGeneratedCode.error;
+    const confirmedCode = String(secondGeneratedCode.data?.code ?? '');
+    expect(confirmedCode).toMatch(/^QB-[A-F0-9]{16}$/);
     const confirmedUser = await adminDb.auth.admin.createUser({
       email: confirmedEmail,
       password,
@@ -229,6 +238,7 @@ test.describe('critical functional flows @student', () => {
       JSON.stringify(state.responses),
     ).toBe(true);
     await browserAuth.auth.signOut();
+    await studentClient.auth.signOut();
     await page.close();
   });
 
