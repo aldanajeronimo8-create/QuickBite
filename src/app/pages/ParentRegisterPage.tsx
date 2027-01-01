@@ -43,6 +43,7 @@ export function ParentRegisterPage() {
     if (form.password !== form.confirmPassword) return setError('Las contraseñas no coinciden.');
     if (!RELATIONSHIP_OPTIONS.some((option) => option.value === form.relationship)) return setError('Selecciona una relación válida con el estudiante.');
     setCreating(true);
+    let authenticatedAfterSignup = false;
     try {
       const client = requireSupabaseClient();
       const email = form.email.trim().toLowerCase();
@@ -87,6 +88,7 @@ export function ParentRegisterPage() {
         return;
       }
 
+      authenticatedAfterSignup = true;
       const { error: completeError } = await client.rpc('complete_pending_parent_registration');
       if (completeError) throw completeError;
       toast.success('¡Cuenta creada y estudiante vinculado correctamente!');
@@ -98,6 +100,10 @@ export function ParentRegisterPage() {
         setPendingCompletion(true);
         setError('El código no es válido, ya fue utilizado o expiró. Ingresa un código vigente del estudiante para completar la vinculación sin crear otra cuenta.');
         return;
+      }
+      if (authenticatedAfterSignup || pendingCompletion) {
+        await requireSupabaseClient().auth.signOut();
+        setPendingCompletion(false);
       }
       const message = lower.includes('parent_profile_role_conflict')
         ? 'Esta cuenta ya tiene un tipo de perfil incompatible con el registro de padre. Inicia sesión con la cuenta correcta o contacta al administrador.'
