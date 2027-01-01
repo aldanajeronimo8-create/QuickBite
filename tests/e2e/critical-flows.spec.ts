@@ -396,10 +396,7 @@ test.describe('critical functional flows @student', () => {
     expect(confirmedLink.data.relationship).toBe('Madre');
 
     expect(state.errors, JSON.stringify(state.errors)).toEqual([]);
-    expect(
-      state.responses.every((response) => /rpc\/(complete_parent_registration|complete_pending_parent_registration|link_parent_to_student)/.test(response)),
-      JSON.stringify(state.responses),
-    ).toBe(true);
+    expect(state.responses, JSON.stringify(state.responses)).toEqual([]);
     await browserAuth.auth.signOut();
     await studentClient.auth.signOut();
     await page.close();
