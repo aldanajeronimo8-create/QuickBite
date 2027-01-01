@@ -61,8 +61,8 @@ jobs:
   e2e:
     name: E2E
     runs-on: ubuntu-latest
-    # All E2E runs in this repository share Supabase's fixed local ports.
-    # Serialize this job across push, pull_request, and manual workflow runs.
+    # Serialize local Supabase E2E runs. Database ports are also allocated
+    # dynamically per runner so other repository workflows cannot collide.
     concurrency:
       group: quickbite-local-supabase-e2e
       cancel-in-progress: false
@@ -102,6 +102,9 @@ jobs:
         uses: supabase/setup-cli@v3
         with:
           version: ^3.0.0
+
+      - name: Allocate isolated Supabase database ports
+        run: node scripts/allocate-local-supabase-ports.mjs
 
       - name: Start isolated local Supabase
         run: supabase start
