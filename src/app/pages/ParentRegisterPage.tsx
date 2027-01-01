@@ -141,7 +141,7 @@ export function ParentRegisterPage() {
               </div>
               <p className="mt-2 text-xs text-slate-500">{pendingCompletion
                 ? 'Tu cuenta ya fue creada. Corrige el código aquí; no vuelvas a registrarte.'
-                : 'Los códigos nuevos tienen 16 caracteres. Los códigos anteriores de 8 caracteres siguen funcionando hasta vencer o ser usados. El código se consumirá de forma segura al completar la vinculación.'}</p>
+                : 'Los códigos nuevos tienen 16 caracteres; los códigos anteriores de 8 caracteres siguen funcionando hasta vencer o ser usados. El código se comprobará y consumirá de forma segura al completar la vinculación.'}</p>
             </div>
 
             <Field label="Nombre completo" value={form.name} onChange={(v) => set('name', v)} placeholder="Tu nombre completo" icon={<User className="h-4 w-4" />} />
