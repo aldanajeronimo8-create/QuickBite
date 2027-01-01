@@ -61,6 +61,7 @@ CREATE POLICY schools_select_active_membership
       WHERE membership.school_id = schools.id
         AND membership.user_id = (SELECT auth.uid())
         AND membership.status = 'active'
+        AND schools.status = 'active'
     )
   );
 
