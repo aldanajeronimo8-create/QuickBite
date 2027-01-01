@@ -126,8 +126,8 @@ test.describe('critical functional flows @student', () => {
     await page.locator('input[type="password"]').nth(0).fill(password);
     await page.locator('input[type="password"]').nth(1).fill(password);
     await page.getByRole('button', { name: 'Crear cuenta de Padre de Familia' }).click();
+    await expect(page.getByText(/Cuenta creada\. Confirma tu correo/i)).toBeVisible({ timeout: 20_000 });
 
-    await expect(page.getByRole('alert')).toContainText(/no es válido|ya fue utilizado|expiró/i, { timeout: 20_000 });
     const noPrematureProfile = await adminDb.from('profiles').select('id').eq('email', parentEmail).maybeSingle();
     if (noPrematureProfile.error) throw noPrematureProfile.error;
     expect(noPrematureProfile.data).toBeNull();
@@ -137,7 +137,22 @@ test.describe('critical functional flows @student', () => {
     expect(pendingParentUser).toBeDefined();
     expect(pendingParentUser?.user_metadata?.pending_student_code).toBeUndefined();
 
-    await page.getByPlaceholder('QB-XXXXXXXXXXXXXXXX').fill(validCode);
+    const confirmedSignup = await adminDb.auth.admin.updateUserById(pendingParentUser!.id, { email_confirm: true });
+    if (confirmedSignup.error) throw confirmedSignup.error;
+    await page.goto('/login?preview_role=parent');
+    await page.locator('#login-email').fill(parentEmail);
+    await page.locator('#login-password').fill(password);
+    await page.getByRole('button', { name: /^iniciar sesión$/i }).click();
+    await expect(page.getByRole('region', { name: 'Completar vinculación familiar' })).toBeVisible({ timeout: 20_000 });
+
+    await page.getByLabel('Nuevo código del estudiante').fill(invalidCode);
+    await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
+    await expect(page.getByRole('alert')).toContainText(/no es válido|ya fue utilizado|expiró/i, { timeout: 20_000 });
+    const noProfileAfterInvalidCode = await adminDb.from('profiles').select('id').eq('email', parentEmail).maybeSingle();
+    if (noProfileAfterInvalidCode.error) throw noProfileAfterInvalidCode.error;
+    expect(noProfileAfterInvalidCode.data).toBeNull();
+
+    await page.getByLabel('Nuevo código del estudiante').fill(validCode);
     await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
     await page.waitForURL((current) => current.pathname === '/parent/family', { timeout: 30_000 });
 
