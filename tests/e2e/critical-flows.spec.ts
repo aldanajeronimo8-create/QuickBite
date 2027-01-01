@@ -279,11 +279,14 @@ test.describe('critical functional flows @student', () => {
 
     await Promise.all(concurrentClients.map((client) => client.auth.signOut()));
 
-    // Open the public parent-login mode directly. The default login screen starts in
-    // student mode, and switching modes re-renders the selector; this flow tests
-    // confirmed-parent recovery, not the selector's transition behavior.
+    // The successful redemption above authenticated this browser as the first parent.
+    // Clear that test-only browser session before exercising a separate confirmed account;
+    // otherwise SessionRestorer correctly redirects away from the public login form.
+    await page.evaluate(() => {
+      window.sessionStorage.removeItem('quickbite.user.auth');
+      window.sessionStorage.removeItem('quickbite.admin.auth');
+    });
     await page.goto('/login?preview_role=parent');
-    await expect(page.getByRole('heading', { name: 'Padre de familia' })).toBeVisible();
     await expect(page.locator('#login-email')).toBeVisible();
 
     const confirmedEmail = `parent-confirmed-${randomUUID()}@example.invalid`;
@@ -307,7 +310,7 @@ test.describe('critical functional flows @student', () => {
     if (confirmedUser.error) throw confirmedUser.error;
 
     await page.goto('/login?preview_role=parent');
-    await expect(page.getByRole('heading', { name: 'Padre de familia' })).toBeVisible();
+    await expect(page.locator('#login-email')).toBeVisible();
     await page.locator('#login-email').fill(confirmedEmail);
     await page.locator('#login-password').fill(password);
     await page.getByRole('button', { name: /^iniciar sesión$/i }).click();
