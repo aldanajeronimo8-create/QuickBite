@@ -110,3 +110,23 @@ The live production catalog was re-queried after the initial review. No producti
 4. Add negative tests proving that a valid user from school A cannot read, mutate, link to or administer school B records.
 5. Only then consider a separately reviewed production migration. No production function, policy, Auth, Realtime or Edge Function changes are authorized by this audit.
 
+
+## Follow-up implementation — school membership authorization helper (2027-01-01)
+
+A new additive migration, `20270101000001_add_school_membership_authorization_helper.sql`, adds `public.has_active_school_membership(uuid, text[])`.
+
+- It evaluates only `auth.uid()` against an `active` row in `school_memberships`.
+- An optional role allow-list can narrow authorization (for example, `ARRAY['school_admin']`).
+- It is `STABLE SECURITY DEFINER` with an empty pinned search path and fully qualified object references, avoiding recursive membership RLS evaluation when used by future tenant policies.
+- Execute is revoked from `PUBLIC` and `anon`; only `authenticated` receives execute.
+- It does not assign users to schools, grant memberships, modify existing policies, or change production data.
+
+The local multi-school test script now covers:
+- Student A and parent B see only their own school and membership rows.
+- Student/parent helper calls succeed for their active school and fail for the other school.
+- Role allow-lists reject a role the caller does not hold.
+- A request with no authenticated subject is denied.
+- Anonymous execute is denied while authenticated execute is granted.
+- Direct browser INSERT on schools and memberships remains denied.
+
+**Validation status:** migration and test changes are committed to the draft PR branch. They must pass the repository's fresh local-Supabase CI workflow before being considered validated. No live production SQL was executed for this implementation.
