@@ -1,11 +1,15 @@
 import { useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, Mail, Lock, User, Users, KeyRound, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Mail, Lock, User, Users, KeyRound } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { requireSupabaseClient } from '../../lib/supabase';
+import { requireSupabaseClient, setAuthContext } from '../../lib/supabase';
+import { getProfile } from '../../repositories/quickbiteRepository';
+import { canAccessParent } from '../../lib/access';
+import { useAuthStore } from '../../store/authStore';
+import { QuickBiteLogo } from '../components/brand/QuickBiteLogo';
 
 const RELATIONSHIP_OPTIONS = [
   { value: 'Padre', label: 'Padre', description: 'Padre del estudiante' },
@@ -24,54 +28,66 @@ export function ParentRegisterPage() {
   const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '', studentCode: '', relationship: 'Padre' });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const [verifyingCode, setVerifyingCode] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [verifiedStudent, setVerifiedStudent] = useState(false);
-  const [verifiedCode, setVerifiedCode] = useState('');
+  const [pendingCompletion, setPendingCompletion] = useState(false);
   const [error, setError] = useState('');
+  const enterParentFamily = async () => {
+    const client = requireSupabaseClient();
+    const [{ data: userData, error: userError }, { data: sessionData, error: sessionError }] = await Promise.all([
+      client.auth.getUser(),
+      client.auth.getSession(),
+    ]);
+    if (userError) throw userError;
+    if (sessionError) throw sessionError;
+    if (!userData.user || !sessionData.session) throw new Error('La sesión de padre no está disponible. Inicia sesión nuevamente.');
+
+    const profile = await getProfile(userData.user.id);
+    if (!profile || !profile.active || !canAccessParent(profile.role)) {
+      throw new Error('No se pudo validar el perfil activo de Padre de Familia.');
+    }
+
+    useAuthStore.setState({
+      user: profile,
+      session: { token: sessionData.session.access_token },
+      loading: false,
+    });
+    navigate('/parent/family');
+  };
+
   const set = (field: keyof typeof form, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
     setError('');
-    if (field === 'studentCode') {
-      setVerifiedStudent(false);
-      setVerifiedCode('');
-    }
-  };
-
-  const verifyCode = async () => {
-    const code = form.studentCode.trim().toUpperCase();
-    if (!code) return setError('Ingresa el código que te proporcionó el estudiante.');
-    if (!/^QB-[A-Z0-9]{8}$/.test(code)) return setError('El código debe tener el formato QB-XXXXXXXX.');
-    setVerifyingCode(true);
-    try {
-      const client = requireSupabaseClient();
-      const { data, error: rpcError } = await client.rpc('validate_student_link_code', { p_student_code: code });
-      if (rpcError) throw rpcError;
-      const row = Array.isArray(data) ? data[0] : data;
-      if (!row?.valid) throw new Error('El código no está disponible. Puede haber sido utilizado o estar vencido. Solicita al estudiante que genere un código vigente.');
-      setVerifiedStudent(true);
-      setVerifiedCode(code);
-      toast.success('Código válido. Puedes continuar con el registro.');
-    } catch (err) {
-      setVerifiedStudent(false);
-      setVerifiedCode('');
-      setError(err instanceof Error ? err.message : 'No se pudo verificar el código.');
-    } finally { setVerifyingCode(false); }
   };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!verifiedStudent || verifiedCode !== form.studentCode.trim().toUpperCase()) return setError('Verifica nuevamente el código del estudiante antes de continuar.');
+    const normalizedCode = form.studentCode.trim().toUpperCase();
+    if (!/^QB-(?:[A-F0-9]{8}|[A-F0-9]{16})$/.test(normalizedCode)) return setError('El código debe tener 16 caracteres; también se aceptan códigos anteriores de 8 caracteres.');
     if (!form.name.trim() || form.name.trim().length < 3) return setError('Ingresa tu nombre completo.');
     if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) return setError('Ingresa un correo válido.');
     if (form.password.length < 6) return setError('La contraseña debe tener mínimo 6 caracteres.');
     if (form.password !== form.confirmPassword) return setError('Las contraseñas no coinciden.');
     if (!RELATIONSHIP_OPTIONS.some((option) => option.value === form.relationship)) return setError('Selecciona una relación válida con el estudiante.');
     setCreating(true);
+    let authenticatedAfterSignup = false;
     try {
       const client = requireSupabaseClient();
+      setAuthContext('user');
       const email = form.email.trim().toLowerCase();
-      const code = form.studentCode.trim().toUpperCase();
+      const code = normalizedCode;
+
+      if (pendingCompletion) {
+        const { error: completionError } = await client.rpc('complete_parent_registration', {
+          p_student_code: code,
+          p_relationship: form.relationship,
+        });
+        if (completionError) throw completionError;
+
+        await enterParentFamily();
+        toast.success('¡Vinculación completada correctamente!');
+        return;
+      }
+
       const { data, error: signUpError } = await client.auth.signUp({
         email,
         password: form.password,
@@ -79,8 +95,6 @@ export function ParentRegisterPage() {
           data: {
             full_name: form.name.trim(),
             role: 'parent',
-            pending_student_code: code,
-            pending_relationship: form.relationship,
           },
         },
       });
@@ -88,25 +102,37 @@ export function ParentRegisterPage() {
       if (!data.user) throw new Error('Supabase no devolvió el usuario creado.');
 
       if (!data.session) {
-        toast.success('Cuenta creada. Revisa tu correo para confirmar la cuenta y luego inicia sesión como Padre de Familia.', { duration: 10000 });
-        navigate('/');
+        toast.success('Cuenta creada. Confirma tu correo y luego inicia sesión como Padre de Familia; te pediremos el código para completar la vinculación.', { duration: 10000 });
+        navigate('/login?preview_role=parent');
         return;
       }
 
-      const { error: completeError } = await client.rpc('complete_pending_parent_registration');
+      authenticatedAfterSignup = true;
+      const { error: completeError } = await client.rpc('complete_parent_registration', { p_student_code: code, p_relationship: form.relationship });
       if (completeError) throw completeError;
+      await enterParentFamily();
       toast.success('¡Cuenta creada y estudiante vinculado correctamente!');
-      navigate('/parent/family');
     } catch (err) {
-      const raw = err instanceof Error ? err.message : 'No fue posible crear la cuenta.';
+      const raw = err instanceof Error ? err.message : err && typeof err === 'object' && 'message' in err && typeof err.message === 'string' ? err.message : 'No fue posible crear la cuenta.';
       const lower = raw.toLowerCase();
-      const message = lower.includes('invalid_or_expired_student_code')
-        ? 'El código ya fue utilizado o expiró. Pide al estudiante un código nuevo.'
+      if (lower.includes('invalid_or_expired_student_code')) {
+        setPendingCompletion(true);
+        setError('El código no es válido, ya fue utilizado o expiró. Ingresa un código vigente del estudiante para completar la vinculación sin crear otra cuenta.');
+        return;
+      }
+      if (authenticatedAfterSignup || pendingCompletion) {
+        await requireSupabaseClient().auth.signOut();
+        setPendingCompletion(false);
+      }
+      const message = lower.includes('parent_profile_role_conflict')
+        ? 'Esta cuenta ya tiene un tipo de perfil incompatible con el registro de padre. Inicia sesión con la cuenta correcta o contacta al administrador.'
         : lower.includes('student_parent_limit_reached')
           ? 'Este estudiante ya tiene el máximo de acudientes vinculados.'
-          : lower.includes('invalid_relationship')
-            ? 'Selecciona una relación válida con el estudiante.'
-            : raw;
+          : lower.includes('parent_child_limit_reached')
+            ? 'Esta cuenta ya tiene el máximo de estudiantes vinculados.'
+            : lower.includes('invalid_relationship')
+              ? 'Selecciona una relación válida con el estudiante.'
+              : raw;
       setError(message);
     } finally { setCreating(false); }
   };
@@ -119,6 +145,7 @@ export function ParentRegisterPage() {
             <ArrowLeft className="h-4 w-4" />Volver a iniciar sesión
           </Link>
           <div className="mt-6 text-center">
+            <QuickBiteLogo className="mx-auto mb-3 h-16 w-16 rounded-3xl" alt="Ritena Family" />
             <Users className="mx-auto h-10 w-10 text-blue-700" />
             <h1 className="mt-3 text-3xl font-black">Cuenta de Padre de Familia</h1>
             <p className="mt-2 text-sm text-slate-600">Vincula la cuenta con el estudiante usando su código y define tu relación.</p>
@@ -127,20 +154,13 @@ export function ParentRegisterPage() {
           <form onSubmit={submit} className="mt-7 space-y-4">
             <div>
               <Label className="mb-1 block text-sm">Código del estudiante</Label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <KeyRound className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <Input value={form.studentCode} onChange={(e) => set('studentCode', e.target.value.toUpperCase())} placeholder="QB-XXXXXXXX" className="pl-9 font-mono tracking-wider" autoComplete="off" maxLength={11} />
-                </div>
-                <Button type="button" variant="outline" onClick={() => void verifyCode()} disabled={verifyingCode || !form.studentCode.trim()}>
-                  {verifyingCode ? 'Verificando…' : 'Verificar'}
-                </Button>
+              <div className="relative">
+                <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <Input value={form.studentCode} onChange={(e) => set('studentCode', e.target.value.toUpperCase())} placeholder="QB-XXXXXXXXXXXXXXXX" className="pl-9 font-mono tracking-wider" autoComplete="off" maxLength={19} />
               </div>
-              {verifiedStudent && verifiedCode === form.studentCode.trim().toUpperCase() && (
-                <p className="mt-2 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4" />Código válido y disponible para vinculación.
-                </p>
-              )}
+              <p className="mt-2 text-xs text-slate-500">{pendingCompletion
+                ? 'Tu cuenta ya fue creada. Corrige el código aquí; no vuelvas a registrarte.'
+                : 'Los códigos nuevos tienen 16 caracteres; los códigos anteriores de 8 caracteres siguen funcionando hasta vencer o ser usados. El código se comprobará y consumirá de forma segura al completar la vinculación.'}</p>
             </div>
 
             <Field label="Nombre completo" value={form.name} onChange={(v) => set('name', v)} placeholder="Tu nombre completo" icon={<User className="h-4 w-4" />} />
@@ -167,8 +187,8 @@ export function ParentRegisterPage() {
             <PasswordField label="Confirmar contraseña" value={form.confirmPassword} visible={showConfirm} onToggle={() => setShowConfirm(!showConfirm)} onChange={(v) => set('confirmPassword', v)} />
 
             {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
-            <Button type="submit" disabled={creating || !verifiedStudent} className="w-full rounded-xl bg-blue-600 py-6 font-black text-white hover:bg-blue-700 disabled:opacity-50">
-              {creating ? 'Creando cuenta…' : 'Crear cuenta de Padre de Familia'}
+            <Button type="submit" disabled={creating} className="w-full rounded-xl bg-blue-600 py-6 font-black text-white hover:bg-blue-700 disabled:opacity-50">
+              {creating ? (pendingCompletion ? 'Completando vinculación…' : 'Creando cuenta…') : (pendingCompletion ? 'Reintentar vinculación' : 'Crear cuenta de Padre de Familia')}
             </Button>
           </form>
         </section>

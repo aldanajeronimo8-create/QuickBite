@@ -1,6 +1,7 @@
 import { test, expect, type Page } from './auth-fixture';
 import { createClient } from '@supabase/supabase-js';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import * as XLSX from '@redoper1/xlsx-js-style';
 
 type Role = 'student' | 'parent' | 'admin';
@@ -26,16 +27,26 @@ async function monitor(page: Page) {
     if (!/\/rest\/|\/auth\/|\/functions\//.test(url)) return;
     let body = '';
     try { body = (await r.text()).slice(0, 300); } catch { body = '<unreadable>'; }
+
+    // Invalid and expired student codes are deliberately rejected with HTTP 400
+    // by the registration RPCs. Those are expected security outcomes in this
+    // scenario, not application failures; unexpected 400s remain visible.
+    const expectedParentCodeRejection =
+      status === 400 &&
+      /\/rest\/v1\/rpc\/(complete_parent_registration|link_parent_to_student)(?:\?|$)/.test(url) &&
+      /invalid_or_expired_student_code/i.test(body);
+    if (expectedParentCodeRejection) return;
+
     responses.push(`${status} ${r.request().method()} ${url} ${body}`);
   });
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
     // Supabase intentionally returns 401 for /auth/v1/user when no session exists.
     if (/failed to load resource: the server responded with a status of 401 \(\)/i.test(m.text())) return;
-    // Chromium reports some failed resource responses only as a generic console error.
-    // API 409/4xx responses are still captured by the response handler above; a generic
-    // 409 console message therefore cannot be used to classify the application as broken.
+    // Chromium emits a generic console error for expected rejected RPC responses.
+    // The response handler above inspects API bodies and retains every unexpected 4xx/5xx.
     if (/failed to load resource: the server responded with a status of 409 \(\)/i.test(m.text())) return;
+    if (/failed to load resource: the server responded with a status of 400 \(bad request\)/i.test(m.text())) return;
     errors.push(m.text());
   });
   return { errors, responses };
@@ -67,6 +78,328 @@ test.describe('critical functional flows @student', () => {
       await healthy(page, state);
       await expect(page.locator('input,button').first()).toBeVisible();
     }
+    await page.goto('/register-parent');
+    await expect(page.getByRole('button', { name: /^verificar$/i })).toHaveCount(0);
+    await expect(page.getByPlaceholder('QB-XXXXXXXXXXXXXXXX')).toBeVisible();
+    await expect(page.getByText(/se comprobará y consumirá de forma segura/i)).toBeVisible();
+  });
+
+  test('parent registration recovers invalid and expired codes and redeems each valid code once', async ({ page }) => {
+    const url = process.env.VITE_SUPABASE_URL;
+    const anonKey = process.env.VITE_SUPABASE_ANON_KEY;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const studentEmail = process.env.PLAYWRIGHT_E2E_EMAIL;
+    const studentPassword = process.env.PLAYWRIGHT_E2E_PASSWORD;
+    if (!url || !anonKey || !serviceRoleKey || !studentEmail || !studentPassword) {
+      throw new Error('Missing Supabase credentials for parent registration security E2E.');
+    }
+
+    const adminDb = createClient(url, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const studentResult = await adminDb.from('profiles').select('id').eq('email', studentEmail).maybeSingle();
+    if (studentResult.error) throw studentResult.error;
+    if (!studentResult.data?.id) throw new Error('The synthetic E2E student profile was not found.');
+
+    const studentClient = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const studentSession = await studentClient.auth.signInWithPassword({ email: studentEmail, password: studentPassword });
+    if (studentSession.error || !studentSession.data.session) {
+      throw studentSession.error ?? new Error('Could not establish the synthetic student session for code generation.');
+    }
+    const generatedCode = await studentClient.rpc('get_or_create_student_code', {
+      p_force_new: true,
+      p_student_user_id: null,
+    });
+    if (generatedCode.error) throw generatedCode.error;
+    const validCode = String(generatedCode.data?.code ?? '');
+    expect(validCode).toMatch(/^QB-[A-F0-9]{16}$/);
+
+    const makeCode = () => `QB-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
+    const expiredCode = makeCode();
+    const invalidCode = makeCode();
+    const expiredInsert = await adminDb.from('family_link_codes').insert({
+      student_user_id: studentResult.data.id,
+      code: expiredCode,
+      expires_at: new Date(Date.now() - 60 * 1000).toISOString(),
+    });
+    if (expiredInsert.error) throw expiredInsert.error;
+
+    const state = await monitor(page);
+    const parentEmail = `parent-redeem-${randomUUID()}@example.invalid`;
+    const password = 'RitenaParentTest!2027';
+    await page.goto('/register-parent');
+    await page.getByPlaceholder('QB-XXXXXXXXXXXXXXXX').fill(invalidCode);
+    await page.getByPlaceholder('Tu nombre completo').fill('Acudiente E2E');
+    await page.getByPlaceholder('tu@correo.com').fill(parentEmail);
+    await page.locator('input[type="password"]').nth(0).fill(password);
+    await page.locator('input[type="password"]').nth(1).fill(password);
+    await page.getByRole('button', { name: 'Crear cuenta de Padre de Familia' }).click();
+
+    await expect(page.getByRole('alert')).toContainText(/no es válido|ya fue utilizado|expiró/i, { timeout: 20_000 });
+    const noPrematureProfile = await adminDb.from('profiles').select('id').eq('email', parentEmail).maybeSingle();
+    if (noPrematureProfile.error) throw noPrematureProfile.error;
+    expect(noPrematureProfile.data).toBeNull();
+    const authUsers = await adminDb.auth.admin.listUsers({ page: 1, perPage: 1000 });
+    if (authUsers.error) throw authUsers.error;
+    const pendingParentUser = authUsers.data.users.find((user) => user.email === parentEmail);
+    expect(pendingParentUser).toBeDefined();
+    expect(pendingParentUser?.user_metadata?.pending_student_code).toBeUndefined();
+
+    await page.getByPlaceholder('QB-XXXXXXXXXXXXXXXX').fill(validCode);
+    await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
+    // Stop on the actual application error instead of hiding the RPC/profile failure
+    // behind a generic navigation timeout. The monitor records Supabase response bodies.
+    await page.waitForFunction(
+      () => window.location.pathname === '/parent/family' ||
+        Boolean(document.querySelector('[role="alert"]')?.textContent?.trim()),
+      undefined,
+      { timeout: 30_000 },
+    );
+    const recoveryAlert = page.getByRole('alert');
+    if (await recoveryAlert.isVisible()) {
+      throw new Error([
+        'Parent registration recovery failed: ' + (await recoveryAlert.innerText()),
+        'Supabase/API failures: ' + JSON.stringify(state.responses),
+        'Browser errors: ' + JSON.stringify(state.errors),
+      ].join('\\n'));
+    }
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/parent/family');
+
+    const parentProfile = await adminDb.from('profiles').select('id,role').eq('email', parentEmail).single();
+    if (parentProfile.error) throw parentProfile.error;
+    expect(parentProfile.data.role).toBe('parent');
+
+    const link = await adminDb.from('parent_student_links')
+      .select('id,relationship,active')
+      .eq('parent_user_id', parentProfile.data.id)
+      .eq('student_user_id', studentResult.data.id)
+      .single();
+    if (link.error) throw link.error;
+    expect(link.data.active).toBe(true);
+    expect(link.data.relationship).toBe('Padre');
+
+    const redeemed = await adminDb.from('family_link_codes')
+      .select('used_at,used_by_parent_user_id')
+      .eq('code', validCode)
+      .single();
+    if (redeemed.error) throw redeemed.error;
+    expect(redeemed.data.used_at).not.toBeNull();
+    expect(redeemed.data.used_by_parent_user_id).toBe(parentProfile.data.id);
+
+    const browserAuth = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const signedIn = await browserAuth.auth.signInWithPassword({ email: parentEmail, password });
+    if (signedIn.error || !signedIn.data.session) {
+      throw signedIn.error ?? new Error('Could not establish the synthetic parent session for replay checks.');
+    }
+
+    const replay = await browserAuth.rpc('link_parent_to_student', {
+      p_student_code: validCode,
+      p_relationship: 'Padre',
+    });
+    expect(replay.error?.message).toMatch(/invalid_or_expired_student_code/i);
+
+    const metadataUpdate = await browserAuth.auth.updateUser({
+      data: { full_name: 'Nombre que no debe persistir' },
+    });
+    if (metadataUpdate.error) throw metadataUpdate.error;
+    const expiredRedemption = await browserAuth.rpc('complete_parent_registration', {
+      p_student_code: expiredCode,
+      p_relationship: 'Madre',
+    });
+    expect(expiredRedemption.error?.message).toMatch(/invalid_or_expired_student_code/i);
+
+    const expiredRow = await adminDb.from('family_link_codes')
+      .select('used_at,used_by_parent_user_id')
+      .eq('code', expiredCode)
+      .single();
+    if (expiredRow.error) throw expiredRow.error;
+    expect(expiredRow.data.used_at).toBeNull();
+    expect(expiredRow.data.used_by_parent_user_id).toBeNull();
+
+    const profileAfterFailedRedemption = await adminDb.from('profiles')
+      .select('full_name')
+      .eq('id', parentProfile.data.id)
+      .single();
+    if (profileAfterFailedRedemption.error) throw profileAfterFailedRedemption.error;
+    expect(profileAfterFailedRedemption.data.full_name).toBe('Acudiente E2E');
+
+    // Two different parents race to claim the last available family slot using
+    // distinct valid codes. The student-row lock must serialize the limit check.
+    const concurrentParentEmails = [
+      `parent-race-a-${randomUUID()}@example.invalid`,
+      `parent-race-b-${randomUUID()}@example.invalid`,
+    ];
+    const concurrentParents = await Promise.all(concurrentParentEmails.map((email) =>
+      adminDb.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: 'Acudiente concurrente', role: 'parent' },
+      }),
+    ));
+    for (const result of concurrentParents) {
+      if (result.error) throw result.error;
+    }
+
+    const concurrentCodes = [makeCode(), makeCode()];
+    const concurrentCodeInsert = await adminDb.from('family_link_codes').insert(
+      concurrentCodes.map((code) => ({
+        student_user_id: studentResult.data.id,
+        code,
+        expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      })),
+    );
+    if (concurrentCodeInsert.error) throw concurrentCodeInsert.error;
+
+    const concurrentClients = await Promise.all(concurrentParents.map(async (result) => {
+      const client = createClient(url, anonKey, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      const signIn = await client.auth.signInWithPassword({
+        email: result.data.user.email!,
+        password,
+      });
+      if (signIn.error || !signIn.data.session) {
+        throw signIn.error ?? new Error('Could not establish a concurrent parent session.');
+      }
+      return client;
+    }));
+    const concurrentRedemptions = await Promise.all(concurrentClients.map((client, index) =>
+      client.rpc('complete_parent_registration', {
+        p_student_code: concurrentCodes[index],
+        p_relationship: 'Acudiente',
+      }),
+    ));
+    const successfulRedemptions = concurrentRedemptions.filter((result) => !result.error);
+    const rejectedRedemptions = concurrentRedemptions.filter((result) => result.error);
+    expect(successfulRedemptions).toHaveLength(1);
+    expect(rejectedRedemptions).toHaveLength(1);
+    expect(rejectedRedemptions[0].error?.message).toMatch(/student_parent_limit_reached/i);
+
+    const activeFamilyLinks = await adminDb.from('parent_student_links')
+      .select('parent_user_id')
+      .eq('student_user_id', studentResult.data.id)
+      .eq('active', true);
+    if (activeFamilyLinks.error) throw activeFamilyLinks.error;
+    expect(activeFamilyLinks.data).toHaveLength(2);
+
+    const concurrentCodeRows = await adminDb.from('family_link_codes')
+      .select('code,used_at,used_by_parent_user_id')
+      .in('code', concurrentCodes);
+    if (concurrentCodeRows.error) throw concurrentCodeRows.error;
+    expect(concurrentCodeRows.data.filter((row) => row.used_at !== null)).toHaveLength(1);
+    expect(concurrentCodeRows.data.filter((row) => row.used_at === null)).toHaveLength(1);
+
+    const anonClient = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const anonymousRedemption = await anonClient.rpc('complete_parent_registration', {
+      p_student_code: makeCode(),
+      p_relationship: 'Padre',
+    });
+    expect(anonymousRedemption.error?.message).toMatch(/permission denied|not allowed/i);
+
+    await Promise.all(concurrentClients.map((client) => client.auth.signOut()));
+
+    // The successful redemption above authenticated this browser as the first parent.
+    // Clear that test-only browser session before exercising a separate confirmed account;
+    // otherwise SessionRestorer correctly redirects away from the public login form.
+    await page.evaluate(() => {
+      window.sessionStorage.removeItem('quickbite.user.auth');
+      window.sessionStorage.removeItem('quickbite.admin.auth');
+    });
+    await page.goto('/login?preview_role=parent');
+    await expect(page.locator('#login-email')).toBeVisible();
+
+    const confirmedEmail = `parent-confirmed-${randomUUID()}@example.invalid`;
+    const confirmedStudentEmail = `student-confirmed-${randomUUID()}@example.invalid`;
+    // The first student's two parent slots are deliberately full after the
+    // concurrent-redemption check below. Use a separate student for this
+    // independent confirmed-account recovery scenario.
+    const confirmedStudent = await adminDb.auth.admin.createUser({
+      email: confirmedStudentEmail,
+      password,
+      email_confirm: true,
+      user_metadata: { full_name: 'Estudiante confirmado E2E', role: 'student' },
+    });
+    if (confirmedStudent.error) throw confirmedStudent.error;
+    // Admin-created Auth users do not consistently receive the application profile
+    // trigger in the local E2E stack. Provision the fixture profile explicitly so
+    // this scenario tests parent redemption, not trigger timing/availability.
+    const confirmedStudentProfileUpsert = await adminDb.from('profiles').upsert({
+      id: confirmedStudent.data.user.id,
+      email: confirmedStudentEmail,
+      full_name: 'Estudiante confirmado E2E',
+      role: 'student',
+      active: true,
+    }, { onConflict: 'id' });
+    if (confirmedStudentProfileUpsert.error) throw confirmedStudentProfileUpsert.error;
+    const confirmedStudentProfile = await adminDb.from('profiles')
+      .select('id,role,active')
+      .eq('id', confirmedStudent.data.user.id)
+      .single();
+    if (confirmedStudentProfile.error) {
+      throw new Error('Confirmed student profile was not provisioned: ' + JSON.stringify(confirmedStudentProfile.error));
+    }
+    expect(confirmedStudentProfile.data.role).toBe('student');
+    expect(confirmedStudentProfile.data.active).toBe(true);
+
+    const confirmedCode = `QB-${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
+    const legacyCodeInsert = await adminDb.from('family_link_codes').insert({
+      student_user_id: confirmedStudentProfile.data.id,
+      code: confirmedCode,
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    });
+    if (legacyCodeInsert.error) throw legacyCodeInsert.error;
+    expect(confirmedCode).toMatch(/^QB-[A-F0-9]{8}$/);
+    const confirmedUser = await adminDb.auth.admin.createUser({
+      email: confirmedEmail,
+      password,
+      email_confirm: true,
+      user_metadata: {
+        full_name: 'Acudiente confirmado E2E',
+        role: 'parent',
+      },
+    });
+    if (confirmedUser.error) throw confirmedUser.error;
+
+    await page.goto('/login?preview_role=parent');
+    await expect(page.locator('#login-email')).toBeVisible();
+    await page.locator('#login-email').fill(confirmedEmail);
+    await page.locator('#login-password').fill(password);
+    await page.getByRole('button', { name: /^iniciar sesión$/i }).click();
+    await expect(page.getByRole('region', { name: 'Completar vinculación familiar' })).toBeVisible({ timeout: 20_000 });
+    await page.getByLabel('Nuevo código del estudiante').fill(invalidCode);
+    await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
+    await expect(page.getByRole('alert')).toContainText(/no es válido|ya fue utilizado|expiró/i, { timeout: 20_000 });
+    await page.getByLabel('Nuevo código del estudiante').fill(confirmedCode);
+    // The recovery form defaults to Padre; explicitly choose Madre because this
+    // scenario verifies that the selected relationship is persisted by the RPC.
+    await page.getByLabel('Relación con el estudiante').selectOption('Madre');
+    await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
+    await page.waitForURL((current) => current.pathname === '/parent/family', { timeout: 30_000 });
+
+    const confirmedProfile = await adminDb.from('profiles').select('id,role').eq('email', confirmedEmail).single();
+    if (confirmedProfile.error) throw confirmedProfile.error;
+    expect(confirmedProfile.data.role).toBe('parent');
+    const confirmedLink = await adminDb.from('parent_student_links')
+      .select('id,relationship,active')
+      .eq('parent_user_id', confirmedProfile.data.id)
+      .eq('student_user_id', confirmedStudentProfile.data.id)
+      .single();
+    if (confirmedLink.error) throw confirmedLink.error;
+    expect(confirmedLink.data.active).toBe(true);
+    expect(confirmedLink.data.relationship).toBe('Madre');
+
+    expect(state.errors, JSON.stringify(state.errors)).toEqual([]);
+    expect(state.responses, JSON.stringify(state.responses)).toEqual([]);
+    await browserAuth.auth.signOut();
+    await studentClient.auth.signOut();
+    await page.close();
   });
 
   test('student menu supports search, category filtering and cart lifecycle', async ({ page, e2eAuth }) => {
@@ -215,7 +548,16 @@ test.describe('critical functional flows @student', () => {
     await paymentSheet.getByRole('button', { name: /enviar para aprobación/i }).click();
 
     const receiptOrder = studentPage.getByText(/^QB\d{6}[A-Z0-9]+$/).last();
-    await expect(receiptOrder).toBeVisible({ timeout: 15_000 });
+    try {
+      await expect(receiptOrder).toBeVisible({ timeout: 15_000 });
+    } catch (error) {
+      const body = (await studentPage.locator('body').innerText().catch(() => '')).slice(-2_000);
+      throw new Error(
+        `La compra no mostró el recibo. API: ${JSON.stringify(studentState.responses)}. ` +
+        `Errores: ${JSON.stringify(studentState.errors)}. Pantalla: ${body}`,
+        { cause: error },
+      );
+    }
     const orderNumber = (await receiptOrder.textContent())?.trim();
     expect(orderNumber).toMatch(/^QB\d{6}[A-Z0-9]+$/);
     if (!orderNumber) throw new Error('La aplicación no devolvió número de pedido.');
@@ -321,7 +663,7 @@ test.describe('critical functional flows @student', () => {
         data: { p_email: 'security-probe@example.invalid' },
       },
     );
-    expect([401, 403], 'the browser must not be able to enumerate registered emails').toContain(enumerationProbe.status());
+    expect([401, 403, 404], 'the browser must not be able to enumerate registered emails (PostgREST may hide an ungranted RPC with 404)').toContain(enumerationProbe.status());
     await enumerationProbe.dispose();
 
     const purchasedQuantity = createdOrder.order_items.reduce((sum, item) => sum + Number(item.quantity), 0);
@@ -569,6 +911,30 @@ test.describe('critical functional flows @student', () => {
     await reportPage.close();
   });
 
+  test('official Ritena logo assets load on login and each main role surface', async ({ browser, e2eAuth }) => {
+    const assertOfficialLogoLoads = async (page: import('@playwright/test').Page) => {
+      const logo = page.locator('.qb-logo img').first();
+      await expect(logo).toBeVisible();
+      await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+    };
+
+    const loginPage = await browser.newPage();
+    await loginPage.goto('/login');
+    await assertOfficialLogoLoads(loginPage);
+    await loginPage.close();
+
+    for (const role of ['student', 'parent', 'admin'] as const) {
+      const page = await browser.newPage();
+      const state = await monitor(page);
+      await login(page, role, e2eAuth);
+      const route = role === 'student' ? '/menu' : role === 'parent' ? '/parent/family' : '/admin';
+      await page.goto(route);
+      await healthy(page, state);
+      await assertOfficialLogoLoads(page);
+      await page.close();
+    }
+  });
+
   test('theme preference remains account-specific across logout and login', async ({ browser, e2eAuth }) => {
     const studentPage = await browser.newPage();
     const studentState = await monitor(studentPage);
@@ -589,8 +955,8 @@ test.describe('critical functional flows @student', () => {
     await studentMenu.getByRole('button', { name: /cerrar sesión/i }).first().click();
     await studentMenu.waitForURL(/\/login$/);
     await expect.poll(async () => studentMenu.locator('html').getAttribute('data-qb-theme')).toBe('light');
-    const lightLoginTitleColor = await studentMenu.getByRole('heading', { name: 'Ritena', exact: true }).evaluate((element) => getComputedStyle(element).color);
-    expect(lightLoginTitleColor).not.toBe('rgb(255, 255, 255)');
+    const lightLoginBrandColor = await studentMenu.locator('.qb-auth-brand-subtitle').evaluate((element) => getComputedStyle(element).color);
+    expect(lightLoginBrandColor).toBe('rgb(71, 85, 105)');
     await studentPage.close();
     await studentMenu.close();
 
@@ -608,11 +974,11 @@ test.describe('critical functional flows @student', () => {
     await parentPage.getByRole('button', { name: /cerrar sesión/i }).first().click();
     await parentPage.waitForURL(/\/login$/);
     await expect.poll(async () => parentPage.locator('html').getAttribute('data-qb-theme')).toBe('dark');
-    const darkLoginTitle = parentPage.locator('.qb-auth .qb-auth-brand-title');
-    await expect(darkLoginTitle).toHaveCount(1);
-    await expect(darkLoginTitle).toBeVisible();
-    const darkLoginTitleColor = await darkLoginTitle.evaluate((element) => getComputedStyle(element).color);
-    expect(darkLoginTitleColor).toBe('rgb(255, 255, 255)');
+    const darkLoginBrand = parentPage.locator('.qb-auth .qb-auth-brand-subtitle');
+    await expect(darkLoginBrand).toHaveCount(1);
+    await expect(darkLoginBrand).toBeVisible();
+    const darkLoginBrandColor = await darkLoginBrand.evaluate((element) => getComputedStyle(element).color);
+    expect(darkLoginBrandColor).toBe('rgb(170, 183, 201)');
     await parentPage.close();
 
     const studentAgain = await browser.newPage();

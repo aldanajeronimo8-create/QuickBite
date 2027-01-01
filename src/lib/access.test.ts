@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { canAccessAdmin, canAccessParent, canAccessStudent } from './access';
 
 describe('combined and administrative preview access', () => {
-  it('lets a combined account access admin and student interfaces', () => {
+  it('lets a combined account access admin, student and parent interfaces', () => {
     expect(canAccessAdmin('both')).toBe(true);
     expect(canAccessStudent('both')).toBe(true);
-    expect(canAccessParent('both')).toBe(false);
+    expect(canAccessParent('both')).toBe(true);
   });
 
   it('grants the canonical all role access to all supported interfaces through one condition', () => {
