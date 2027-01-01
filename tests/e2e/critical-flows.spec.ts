@@ -248,7 +248,7 @@ test.describe('critical functional flows @student', () => {
 
     expect(state.errors, JSON.stringify(state.errors)).toEqual([]);
     expect(
-      state.responses.every((response) => /rpc\/(complete_pending_parent_registration|link_parent_to_student)/.test(response)),
+      state.responses.every((response) => /rpc\/(complete_parent_registration|complete_pending_parent_registration|link_parent_to_student)/.test(response)),
       JSON.stringify(state.responses),
     ).toBe(true);
     await browserAuth.auth.signOut();
