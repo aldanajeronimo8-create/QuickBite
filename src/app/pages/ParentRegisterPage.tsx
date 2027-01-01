@@ -50,16 +50,10 @@ export function ParentRegisterPage() {
       const code = normalizedCode;
 
       if (pendingCompletion) {
-        const { error: metadataError } = await client.auth.updateUser({
-          data: {
-            full_name: form.name.trim(),
-            pending_student_code: code,
-            pending_relationship: form.relationship,
-          },
+        const { error: completionError } = await client.rpc('complete_parent_registration', {
+          p_student_code: code,
+          p_relationship: form.relationship,
         });
-        if (metadataError) throw metadataError;
-
-        const { error: completionError } = await client.rpc('complete_pending_parent_registration');
         if (completionError) throw completionError;
 
         toast.success('¡Vinculación completada correctamente!');
@@ -74,8 +68,6 @@ export function ParentRegisterPage() {
           data: {
             full_name: form.name.trim(),
             role: 'parent',
-            pending_student_code: code,
-            pending_relationship: form.relationship,
           },
         },
       });
@@ -83,13 +75,13 @@ export function ParentRegisterPage() {
       if (!data.user) throw new Error('Supabase no devolvió el usuario creado.');
 
       if (!data.session) {
-        toast.success('Cuenta creada. Revisa tu correo para confirmar la cuenta y luego inicia sesión como Padre de Familia.', { duration: 10000 });
+        toast.success('Cuenta creada. Confirma tu correo y luego inicia sesión como Padre de Familia; te pediremos el código para completar la vinculación.', { duration: 10000 });
         navigate('/login?preview_role=parent');
         return;
       }
 
       authenticatedAfterSignup = true;
-      const { error: completeError } = await client.rpc('complete_pending_parent_registration');
+      const { error: completeError } = await client.rpc('complete_parent_registration', { p_student_code: code, p_relationship: form.relationship });
       if (completeError) throw completeError;
       toast.success('¡Cuenta creada y estudiante vinculado correctamente!');
       navigate('/parent/family');
