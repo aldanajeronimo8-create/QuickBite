@@ -132,6 +132,27 @@ try {
     && adminMemberships.rows[0].role === 'school_admin',
   'School admin can see a membership belonging to another school/user.');
 
+  // An active membership must not keep a suspended or archived tenant accessible.
+  await client.query('RESET ROLE');
+  await client.query("UPDATE public.schools SET status = 'suspended' WHERE id = $1", [schoolB]);
+  await client.query('SET LOCAL ROLE authenticated');
+  await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [parentId]);
+  await client.query(
+    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1::text, 'role', 'authenticated')::text, true)",
+    [parentId],
+  );
+  const suspendedSchoolRows = await client.query('SELECT id FROM public.schools');
+  assert(suspendedSchoolRows.rowCount === 0,
+    'Parent can still discover a suspended school.');
+  const suspendedSchoolAuthorization = await client.query(
+    'SELECT public.has_active_school_membership($1, ARRAY[\\'parent\\']) AS allowed',
+    [schoolB],
+  );
+  assert(suspendedSchoolAuthorization.rows[0].allowed === false,
+    'An active membership incorrectly authorizes access to a suspended school.');
+  await client.query('RESET ROLE');
+  await client.query("UPDATE public.schools SET status = 'active' WHERE id = $1", [schoolB]);
+
   const adminAuthorization = await client.query(
     'SELECT public.has_active_school_membership($1, ARRAY[\'school_admin\']) AS own_school, public.has_active_school_membership($2, NULL) AS other_school, public.has_active_school_membership($1, ARRAY[\'staff\']) AS wrong_role',
     [schoolA, schoolB],
