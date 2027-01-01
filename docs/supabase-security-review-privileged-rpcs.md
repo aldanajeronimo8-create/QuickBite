@@ -21,7 +21,20 @@ Reviewed function definitions, execute grants and referenced tables using read-o
 | P1 | `can_manage_student_food`, `set_parent_food_block`, `set_parent_spending_limits`, `get_student_ingredient_blocks` | Parent/student checks use global profile roles and parent links; food block additionally accepts any existing product. Spending-limit setter checks link but does not independently validate actor role/active state. | Food restrictions and spending limits may be applied across schools or to products belonging to another school. | Require parent/student and product to share the authorized school; scope limits/blocks by school; validate active parent membership and relationship in every write/read path. |
 | P1 | `get_order_window_status`, `get_order_windows_enabled`, `get_student_recess_status` | Return global pickup-window counts/settings or schedules; recess status derives the student's global section. | School-specific operational configuration and demand can leak or be mixed. | Accept/resolve school context and filter settings, schedules and order counts by school; deny ambiguous calls when the user has multiple active schools. |
 | P2 | `list_product_allergens`, `qb_products_available_for_current_student` | Allergen list is a SECURITY DEFINER lookup by product ID without an explicit caller authorization check; availability helper checks global food-block context. | Product metadata and parent restrictions have no tenant boundary. | Tie product lookup to active school context and preserve food-block authorization. Review whether allergen data is intentionally public within a school before exposing it. |
-| P2 | `validate_student_link_code` | Anonymous and authenticated execute grants; returns a boolean for whether a code exists and is unexpired/unused. | It is a code-validity oracle; existing rate limiting does not make it tenant-aware. | Keep current flow stable until frontend migration is designed; replace with a non-enumerable, rate-limited, school-scoped redemption path before revoking or changing grants. |
+| P2 | `validate_student_link_code` | Live production still exposes the boolean validity oracle to `anon` and `authenticated`; the draft branch removes the frontend preflight and revokes browser execution. | The live production oracle remains until the reviewed migration is explicitly deployed. | Keep browser preflight removed; use only authenticated transactional redemption. Apply the revoke migration in a separately authorized rollout after branch validation. |
+
+## Parent-code redemption hardening in the feature branch
+
+The following changes are present in the draft PR only; the read-only production catalog above remains unchanged until an authorized migration is applied:
+
+- Parent registration no longer calls `validate_student_link_code(text)` before signup. This removes the unauthenticated code-enumeration check from the browser flow.
+- `complete_pending_parent_registration()` locks the Auth user row while reading pending metadata, writes the parent profile, redeems the code, and clears pending metadata in one database transaction. Any invalid/expired/used code or link-limit failure raises an exception, rolling back the profile/link changes and retaining pending metadata.
+- `link_parent_to_student(text,text)` locks the code row and both parent/student profile rows in deterministic UUID order. The profile locks serialize count checks across different codes, preventing concurrent requests from exceeding the two-parent-per-student or four-student-per-parent limits.
+- Redemption rechecks active parent/student roles, validates the code format and expiry, and marks a code used only after the family link is successfully written.
+- The signup and post-confirmation login screens allow an authenticated parent to replace an invalid/expired code and retry without creating a second account.
+- The E2E suite now exercises invalid-code rollback, valid redemption, replay rejection, expired-code rollback with pending metadata retention, and recovery after a confirmed-email signup.
+
+The branch migration must still pass the complete ephemeral-local Supabase + Playwright CI run. This does not establish that production has been changed or that the full multi-school family-link conversion is complete.
 
 ## Grant and execution snapshot
 
