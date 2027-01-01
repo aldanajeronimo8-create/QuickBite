@@ -146,3 +146,34 @@ Read-only PostgreSQL catalog queries were repeated against the connected active 
 - The 84 authenticated-callable SECURITY DEFINER functions remain a staged review surface. Existing review triage found 77 with an explicit actor/role marker and 7 requiring delegated/public-read analysis; a marker is not proof of correct target-row or school authorization.
 
 No production rows, schema, policies, function grants, Auth settings, Realtime settings or Edge Functions were modified during this revalidation.
+
+## Revalidation against the live project and Supabase Security Advisor (2027-01-01)
+
+A further read-only check was performed against the active project after the branch's additive tenancy foundation was added. This confirms that the feature branch has not yet been deployed and that production remains single-tenant:
+
+- 55 public tables; RLS enabled on all 55; FORCE RLS enabled on 0.
+- 0 public columns named `school_id`.
+- 0 existing public RLS policies whose `USING` or `WITH CHECK` predicate mentions school ownership.
+- 84 public `SECURITY DEFINER` functions remain executable by `authenticated`.
+- The Security Advisor reports 3 anonymous-callable `SECURITY DEFINER` functions: `can_use_protected_account()`, `db_pre_request()`, and `validate_student_link_code(text)`. The first two have their documented boolean/pre-request purposes; the last remains a code-validity oracle and is a security finding until the branch migration is deployed through an approved release.
+- The Security Advisor reports 6 RLS-enabled tables with no policies: `api_rate_limits`, `app_secrets`, `protected_admins`, `protected_first_access_attempts`, `recess_order_settings`, and `user_presence`. These are deny-by-default to browser roles; this is not a data-exposure finding, but their intended server-side access paths still need to remain tested.
+- The Security Advisor also reports leaked-password protection disabled in Supabase Auth. This is an Auth configuration hardening item; it was not changed during this read-only review.
+
+A read-only aggregate check confirmed that the current project contains records in core domains (11 profiles, 16 products, 5 orders, 3 academic sections, 10 recess schedules, and 5 categories). There is no verified school ownership column or explicit row-to-school mapping for these records. Consequently, assigning the existing records to a tenant by inference would be unsafe and could create a false isolation guarantee.
+
+### What is and is not proven
+
+The current local two-school test proves only the new `schools` and `school_memberships` foundation: active members see only their own school and membership rows, the membership helper denies a different school and wrong roles, and browser write grants are denied. It does **not** prove tenant isolation for the existing profiles, products, categories, academic entities, orders, order items, wallets, family links, loyalty, notifications, reports, Realtime publications, or privileged RPCs.
+
+The 84 authenticated-callable `SECURITY DEFINER` functions are still a staged review surface, not 84 confirmed vulnerabilities and not 84 individually cleared functions. The earlier scan's 77 explicit actor/role markers are triage evidence only. Every function that reads or mutates a tenant-owned record still needs a target-school authorization check and a negative cross-school test. Global `is_admin()` / `is_staff()` checks are not substitutes for active school membership.
+
+### P0 release blockers
+
+1. Produce and approve an explicit ownership mapping for existing academic, catalog, operational, finance, family, order and loyalty records. Do not infer tenant ownership from email, display name, section name, or UI selection.
+2. Add tenant ownership to parent tables and enforce same-school references with composite foreign keys (or equivalent database constraints) for every child relationship.
+3. Convert every relevant RLS policy, view, Realtime publication and Storage object policy to school-aware access while preserving the existing user/parent ownership restrictions.
+4. Review all 84 authenticated-callable privileged functions by target object and operation; convert or revoke only after dependency and caller analysis.
+5. Add negative tests for cross-school SELECT, INSERT, UPDATE, DELETE, aggregate/inference, and RPC attempts across all tenant-owned domains, including mixed-school bulk IDs.
+6. Deploy nothing to production until the local migration replay, full E2E suite, and two-school security tests all pass.
+
+No production schema, data, policy, grant, function, Auth, Realtime, Storage or Edge Function setting was changed during this revalidation.
