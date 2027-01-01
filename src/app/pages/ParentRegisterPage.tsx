@@ -6,6 +6,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { requireSupabaseClient } from '../../lib/supabase';
+import { QuickBiteLogo } from '../components/brand/QuickBiteLogo';
 
 const RELATIONSHIP_OPTIONS = [
   { value: 'Padre', label: 'Padre', description: 'Padre del estudiante' },
@@ -119,6 +120,7 @@ export function ParentRegisterPage() {
             <ArrowLeft className="h-4 w-4" />Volver a iniciar sesión
           </Link>
           <div className="mt-6 text-center">
+            <QuickBiteLogo className="mx-auto mb-3 h-16 w-16 rounded-3xl" alt="Ritena Family" />
             <Users className="mx-auto h-10 w-10 text-blue-700" />
             <h1 className="mt-3 text-3xl font-black">Cuenta de Padre de Familia</h1>
             <p className="mt-2 text-sm text-slate-600">Vincula la cuenta con el estudiante usando su código y define tu relación.</p>
