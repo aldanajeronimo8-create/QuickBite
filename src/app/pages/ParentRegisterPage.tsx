@@ -36,7 +36,7 @@ export function ParentRegisterPage() {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     const normalizedCode = form.studentCode.trim().toUpperCase();
-    if (!/^QB-[A-Z0-9]{8}$/.test(normalizedCode)) return setError('El código debe tener el formato QB-XXXXXXXX.');
+    if (!/^QB-(?:[A-F0-9]{8}|[A-F0-9]{16})$/.test(normalizedCode)) return setError('El código debe tener 16 caracteres; también se aceptan códigos anteriores de 8 caracteres.');
     if (!form.name.trim() || form.name.trim().length < 3) return setError('Ingresa tu nombre completo.');
     if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) return setError('Ingresa un correo válido.');
     if (form.password.length < 6) return setError('La contraseña debe tener mínimo 6 caracteres.');
@@ -131,11 +131,11 @@ export function ParentRegisterPage() {
               <Label className="mb-1 block text-sm">Código del estudiante</Label>
               <div className="relative">
                 <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                <Input value={form.studentCode} onChange={(e) => set('studentCode', e.target.value.toUpperCase())} placeholder="QB-XXXXXXXX" className="pl-9 font-mono tracking-wider" autoComplete="off" maxLength={11} />
+                <Input value={form.studentCode} onChange={(e) => set('studentCode', e.target.value.toUpperCase())} placeholder="QB-XXXXXXXXXXXXXXXX" className="pl-9 font-mono tracking-wider" autoComplete="off" maxLength={19} />
               </div>
               <p className="mt-2 text-xs text-slate-500">{pendingCompletion
                 ? 'Tu cuenta ya fue creada. Corrige el código aquí; no vuelvas a registrarte.'
-                : 'El código se comprobará y consumirá de forma segura al completar la vinculación después de crear tu cuenta. No compartas este código.'}</p>
+                : 'Los códigos nuevos tienen 16 caracteres. Los códigos anteriores de 8 caracteres siguen funcionando hasta vencer o ser usados. El código se consumirá de forma segura al completar la vinculación.'}</p>
             </div>
 
             <Field label="Nombre completo" value={form.name} onChange={(v) => set('name', v)} placeholder="Tu nombre completo" icon={<User className="h-4 w-4" />} />
