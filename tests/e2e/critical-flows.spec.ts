@@ -598,8 +598,8 @@ test.describe('critical functional flows @student', () => {
     await studentMenu.getByRole('button', { name: /cerrar sesión/i }).first().click();
     await studentMenu.waitForURL(/\/login$/);
     await expect.poll(async () => studentMenu.locator('html').getAttribute('data-qb-theme')).toBe('light');
-    const lightLoginTitleColor = await studentMenu.getByRole('heading', { name: 'Ritena', exact: true }).evaluate((element) => getComputedStyle(element).color);
-    expect(lightLoginTitleColor).not.toBe('rgb(255, 255, 255)');
+    const lightLoginBrandColor = await studentMenu.locator('.qb-auth-brand-subtitle').evaluate((element) => getComputedStyle(element).color);
+    expect(lightLoginBrandColor).toBe('rgb(71, 85, 105)');
     await studentPage.close();
     await studentMenu.close();
 
@@ -617,11 +617,11 @@ test.describe('critical functional flows @student', () => {
     await parentPage.getByRole('button', { name: /cerrar sesión/i }).first().click();
     await parentPage.waitForURL(/\/login$/);
     await expect.poll(async () => parentPage.locator('html').getAttribute('data-qb-theme')).toBe('dark');
-    const darkLoginTitle = parentPage.locator('.qb-auth .qb-auth-brand-title');
-    await expect(darkLoginTitle).toHaveCount(1);
-    await expect(darkLoginTitle).toBeVisible();
-    const darkLoginTitleColor = await darkLoginTitle.evaluate((element) => getComputedStyle(element).color);
-    expect(darkLoginTitleColor).toBe('rgb(255, 255, 255)');
+    const darkLoginBrand = parentPage.locator('.qb-auth .qb-auth-brand-subtitle');
+    await expect(darkLoginBrand).toHaveCount(1);
+    await expect(darkLoginBrand).toBeVisible();
+    const darkLoginBrandColor = await darkLoginBrand.evaluate((element) => getComputedStyle(element).color);
+    expect(darkLoginBrandColor).toBe('rgb(170, 183, 201)');
     await parentPage.close();
 
     const studentAgain = await browser.newPage();
