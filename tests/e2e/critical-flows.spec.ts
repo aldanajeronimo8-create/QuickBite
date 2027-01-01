@@ -1,6 +1,7 @@
 import { test, expect, type Page } from './auth-fixture';
 import { createClient } from '@supabase/supabase-js';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import * as XLSX from '@redoper1/xlsx-js-style';
 
 type Role = 'student' | 'parent' | 'admin';
@@ -71,6 +72,164 @@ test.describe('critical functional flows @student', () => {
     await expect(page.getByRole('button', { name: /^verificar$/i })).toHaveCount(0);
     await expect(page.getByPlaceholder('QB-XXXXXXXX')).toBeVisible();
     await expect(page.getByText(/se comprobará y consumirá de forma segura/i)).toBeVisible();
+  });
+
+  test('parent registration recovers invalid and expired codes and redeems each valid code once', async ({ page }) => {
+    const url = process.env.VITE_SUPABASE_URL;
+    const anonKey = process.env.VITE_SUPABASE_ANON_KEY;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const studentEmail = process.env.PLAYWRIGHT_E2E_EMAIL;
+    if (!url || !anonKey || !serviceRoleKey || !studentEmail) {
+      throw new Error('Missing Supabase credentials for parent registration security E2E.');
+    }
+
+    const adminDb = createClient(url, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const studentResult = await adminDb.from('profiles').select('id').eq('email', studentEmail).maybeSingle();
+    if (studentResult.error) throw studentResult.error;
+    if (!studentResult.data?.id) throw new Error('The synthetic E2E student profile was not found.');
+
+    const makeCode = () => `QB-${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
+    const validCode = makeCode();
+    const expiredCode = makeCode();
+    const invalidCode = makeCode();
+    const validInsert = await adminDb.from('family_link_codes').insert({
+      student_user_id: studentResult.data.id,
+      code: validCode,
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    });
+    if (validInsert.error) throw validInsert.error;
+    const expiredInsert = await adminDb.from('family_link_codes').insert({
+      student_user_id: studentResult.data.id,
+      code: expiredCode,
+      expires_at: new Date(Date.now() - 60 * 1000).toISOString(),
+    });
+    if (expiredInsert.error) throw expiredInsert.error;
+
+    const state = await monitor(page);
+    const parentEmail = `parent-redeem-${randomUUID()}@example.invalid`;
+    const password = 'RitenaParentTest!2027';
+    await page.goto('/register-parent');
+    await page.getByPlaceholder('QB-XXXXXXXX').fill(invalidCode);
+    await page.getByPlaceholder('Tu nombre completo').fill('Acudiente E2E');
+    await page.getByPlaceholder('tu@correo.com').fill(parentEmail);
+    await page.locator('input[type="password"]').nth(0).fill(password);
+    await page.locator('input[type="password"]').nth(1).fill(password);
+    await page.getByRole('button', { name: 'Crear cuenta de Padre de Familia' }).click();
+
+    await expect(page.getByRole('alert')).toContainText(/no es válido|ya fue utilizado|expiró/i, { timeout: 20_000 });
+    const noPrematureProfile = await adminDb.from('profiles').select('id').eq('email', parentEmail).maybeSingle();
+    if (noPrematureProfile.error) throw noPrematureProfile.error;
+    expect(noPrematureProfile.data).toBeNull();
+
+    await page.getByPlaceholder('QB-XXXXXXXX').fill(validCode);
+    await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
+    await page.waitForURL((current) => current.pathname === '/parent/family', { timeout: 30_000 });
+
+    const parentProfile = await adminDb.from('profiles').select('id,role').eq('email', parentEmail).single();
+    if (parentProfile.error) throw parentProfile.error;
+    expect(parentProfile.data.role).toBe('parent');
+
+    const link = await adminDb.from('parent_student_links')
+      .select('id,relationship,active')
+      .eq('parent_user_id', parentProfile.data.id)
+      .eq('student_user_id', studentResult.data.id)
+      .single();
+    if (link.error) throw link.error;
+    expect(link.data.active).toBe(true);
+    expect(link.data.relationship).toBe('Padre');
+
+    const redeemed = await adminDb.from('family_link_codes')
+      .select('used_at,used_by_parent_user_id')
+      .eq('code', validCode)
+      .single();
+    if (redeemed.error) throw redeemed.error;
+    expect(redeemed.data.used_at).not.toBeNull();
+    expect(redeemed.data.used_by_parent_user_id).toBe(parentProfile.data.id);
+
+    const browserAuth = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const signedIn = await browserAuth.auth.signInWithPassword({ email: parentEmail, password });
+    if (signedIn.error || !signedIn.data.session) {
+      throw signedIn.error ?? new Error('Could not establish the synthetic parent session for replay checks.');
+    }
+
+    const replay = await browserAuth.rpc('link_parent_to_student', {
+      p_student_code: validCode,
+      p_relationship: 'Padre',
+    });
+    expect(replay.error?.message).toMatch(/invalid_or_expired_student_code/i);
+
+    const metadataUpdate = await browserAuth.auth.updateUser({
+      data: { pending_student_code: expiredCode, pending_relationship: 'Madre' },
+    });
+    if (metadataUpdate.error) throw metadataUpdate.error;
+    const expiredRedemption = await browserAuth.rpc('complete_pending_parent_registration');
+    expect(expiredRedemption.error?.message).toMatch(/invalid_or_expired_student_code/i);
+
+    const expiredRow = await adminDb.from('family_link_codes')
+      .select('used_at,used_by_parent_user_id')
+      .eq('code', expiredCode)
+      .single();
+    if (expiredRow.error) throw expiredRow.error;
+    expect(expiredRow.data.used_at).toBeNull();
+    expect(expiredRow.data.used_by_parent_user_id).toBeNull();
+
+    const retainedMetadata = await browserAuth.auth.getUser();
+    expect(retainedMetadata.data.user?.user_metadata?.pending_student_code).toBe(expiredCode);
+
+    const confirmedEmail = `parent-confirmed-${randomUUID()}@example.invalid`;
+    const confirmedCode = makeCode();
+    const confirmedCodeInsert = await adminDb.from('family_link_codes').insert({
+      student_user_id: studentResult.data.id,
+      code: confirmedCode,
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    });
+    if (confirmedCodeInsert.error) throw confirmedCodeInsert.error;
+    const confirmedUser = await adminDb.auth.admin.createUser({
+      email: confirmedEmail,
+      password,
+      email_confirm: true,
+      user_metadata: {
+        full_name: 'Acudiente confirmado E2E',
+        role: 'parent',
+        pending_student_code: invalidCode,
+        pending_relationship: 'Madre',
+      },
+    });
+    if (confirmedUser.error) throw confirmedUser.error;
+
+    await page.goto('/login');
+    await page.getByRole('button', { name: /iniciar sesión como padre/i }).click();
+    await page.locator('#login-email').fill(confirmedEmail);
+    await page.locator('#login-password').fill(password);
+    await page.getByRole('button', { name: /^iniciar sesión$/i }).click();
+    await expect(page.getByRole('region', { name: 'Completar vinculación familiar' })).toBeVisible({ timeout: 20_000 });
+    await page.getByLabel('Nuevo código del estudiante').fill(confirmedCode);
+    await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
+    await page.waitForURL((current) => current.pathname === '/parent/family', { timeout: 30_000 });
+
+    const confirmedProfile = await adminDb.from('profiles').select('id,role').eq('email', confirmedEmail).single();
+    if (confirmedProfile.error) throw confirmedProfile.error;
+    expect(confirmedProfile.data.role).toBe('parent');
+    const confirmedLink = await adminDb.from('parent_student_links')
+      .select('id,relationship,active')
+      .eq('parent_user_id', confirmedProfile.data.id)
+      .eq('student_user_id', studentResult.data.id)
+      .single();
+    if (confirmedLink.error) throw confirmedLink.error;
+    expect(confirmedLink.data.active).toBe(true);
+    expect(confirmedLink.data.relationship).toBe('Madre');
+
+    expect(state.errors, JSON.stringify(state.errors)).toEqual([]);
+    expect(
+      state.responses.every((response) => /rpc\/(complete_pending_parent_registration|link_parent_to_student)/.test(response)),
+      JSON.stringify(state.responses),
+    ).toBe(true);
+    await browserAuth.auth.signOut();
+    await page.close();
   });
 
   test('student menu supports search, category filtering and cart lifecycle', async ({ page, e2eAuth }) => {
