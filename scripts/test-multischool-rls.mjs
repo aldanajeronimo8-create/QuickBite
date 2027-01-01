@@ -6,6 +6,7 @@ const { Client } = pg;
 const databaseUrl = process.env.SUPABASE_LOCAL_DB_URL;
 const studentEmail = process.env.PLAYWRIGHT_E2E_EMAIL?.trim().toLowerCase();
 const parentEmail = process.env.PLAYWRIGHT_PARENT_EMAIL?.trim().toLowerCase();
+const adminEmail = process.env.PLAYWRIGHT_ADMIN_EMAIL?.trim().toLowerCase();
 
 if (!databaseUrl) throw new Error('SUPABASE_LOCAL_DB_URL is required.');
 const parsedUrl = new URL(databaseUrl);
@@ -18,8 +19,8 @@ if (
 ) {
   throw new Error('Refusing to run multi-school RLS tests outside a loopback local Supabase postgres database.');
 }
-if (!studentEmail || !parentEmail || studentEmail === parentEmail) {
-  throw new Error('Two distinct synthetic E2E user emails are required.');
+if (!studentEmail || !parentEmail || !adminEmail || new Set([studentEmail, parentEmail, adminEmail]).size !== 3) {
+  throw new Error('Three distinct synthetic E2E student, parent, and admin emails are required.');
 }
 
 const client = new Client({ connectionString: databaseUrl });
@@ -33,13 +34,15 @@ try {
 
   const identities = await client.query(
     'SELECT id, lower(email) AS email FROM public.profiles WHERE lower(email) = ANY($1::text[])',
-    [[studentEmail, parentEmail]],
+    [[studentEmail, parentEmail, adminEmail]],
   );
   const userByEmail = new Map(identities.rows.map((row) => [row.email, row.id]));
   const studentId = userByEmail.get(studentEmail);
   const parentId = userByEmail.get(parentEmail);
+  const adminId = userByEmail.get(adminEmail);
   assert(studentId, 'Synthetic E2E student profile was not found.');
   assert(parentId, 'Synthetic E2E parent profile was not found.');
+  assert(adminId, 'Synthetic E2E admin profile was not found.');
 
   const schoolA = randomUUID();
   const schoolB = randomUUID();
@@ -48,8 +51,8 @@ try {
     [schoolA, 'E2E Colegio A', `e2e-a-${schoolA.slice(0, 8)}`, schoolB, 'E2E Colegio B', `e2e-b-${schoolB.slice(0, 8)}`],
   );
   await client.query(
-    'INSERT INTO public.school_memberships (school_id, user_id, role) VALUES ($1, $2, $3), ($4, $5, $6)',
-    [schoolA, studentId, 'student', schoolB, parentId, 'parent'],
+    'INSERT INTO public.school_memberships (school_id, user_id, role) VALUES ($1, $2, $3), ($4, $5, $6), ($1, $7, $8)',
+    [schoolA, studentId, 'student', schoolB, parentId, 'parent', adminId, 'school_admin'],
   );
 
   await client.query('SET LOCAL ROLE authenticated');
@@ -111,6 +114,34 @@ try {
     'Parent membership helper authorized a different school.');
   assert(parentAuthorization.rows[0].wrong_role === false,
     'Parent membership helper accepted a role the parent does not hold.');
+
+  await client.query('RESET ROLE');
+  await client.query('SET LOCAL ROLE authenticated');
+  await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [adminId]);
+  await client.query(
+    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1::text, 'role', 'authenticated')::text, true)",
+    [adminId],
+  );
+
+  const adminSchools = await client.query('SELECT id FROM public.schools ORDER BY id');
+  assert(adminSchools.rowCount === 1 && adminSchools.rows[0].id === schoolA,
+    'School admin from school A can see another school or cannot see its own school.');
+  const adminMemberships = await client.query('SELECT school_id, role FROM public.school_memberships');
+  assert(adminMemberships.rowCount === 1
+    && adminMemberships.rows[0].school_id === schoolA
+    && adminMemberships.rows[0].role === 'school_admin',
+  'School admin can see a membership belonging to another school/user.');
+
+  const adminAuthorization = await client.query(
+    'SELECT public.has_active_school_membership($1, ARRAY[\\'school_admin\\']) AS own_school, public.has_active_school_membership($2, NULL) AS other_school, public.has_active_school_membership($1, ARRAY[\\'staff\\']) AS wrong_role',
+    [schoolA, schoolB],
+  );
+  assert(adminAuthorization.rows[0].own_school === true,
+    'School admin membership helper rejected the admin\\'s own active school.');
+  assert(adminAuthorization.rows[0].other_school === false,
+    'School admin membership helper authorized a different school.');
+  assert(adminAuthorization.rows[0].wrong_role === false,
+    'School admin membership helper accepted a role the admin does not hold.');
 
   const writePrivileges = await client.query(
     "SELECT " +
