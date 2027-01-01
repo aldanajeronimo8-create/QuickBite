@@ -139,7 +139,22 @@ test.describe('critical functional flows @student', () => {
 
     await page.getByPlaceholder('QB-XXXXXXXXXXXXXXXX').fill(validCode);
     await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
-    await page.waitForURL((current) => current.pathname === '/parent/family', { timeout: 30_000 });
+    // Stop on the actual application error instead of hiding the RPC/profile failure
+    // behind a generic navigation timeout. The monitor records Supabase response bodies.
+    await page.waitForFunction(
+      () => window.location.pathname === '/parent/family' ||
+        Boolean(document.querySelector('[role="alert"]')?.textContent?.trim()),
+      { timeout: 30_000 },
+    );
+    const recoveryAlert = page.getByRole('alert');
+    if (await recoveryAlert.isVisible()) {
+      throw new Error([
+        'Parent registration recovery failed: ' + (await recoveryAlert.innerText()),
+        'Supabase/API failures: ' + JSON.stringify(state.responses),
+        'Browser errors: ' + JSON.stringify(state.errors),
+      ].join('\\n'));
+    }
+    await expect(page).toHaveURL(/\\/parent\\/family(?:$|[?#])/);
 
     const parentProfile = await adminDb.from('profiles').select('id,role').eq('email', parentEmail).single();
     if (parentProfile.error) throw parentProfile.error;
