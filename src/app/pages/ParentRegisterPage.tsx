@@ -26,6 +26,7 @@ export function ParentRegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [pendingCompletion, setPendingCompletion] = useState(false);
   const [error, setError] = useState('');
   const set = (field: keyof typeof form, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -46,6 +47,25 @@ export function ParentRegisterPage() {
       const client = requireSupabaseClient();
       const email = form.email.trim().toLowerCase();
       const code = normalizedCode;
+
+      if (pendingCompletion) {
+        const { error: metadataError } = await client.auth.updateUser({
+          data: {
+            full_name: form.name.trim(),
+            pending_student_code: code,
+            pending_relationship: form.relationship,
+          },
+        });
+        if (metadataError) throw metadataError;
+
+        const { error: completionError } = await client.rpc('complete_pending_parent_registration');
+        if (completionError) throw completionError;
+
+        toast.success('¡Vinculación completada correctamente!');
+        navigate('/parent/family');
+        return;
+      }
+
       const { data, error: signUpError } = await client.auth.signUp({
         email,
         password: form.password,
@@ -74,8 +94,15 @@ export function ParentRegisterPage() {
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'No fue posible crear la cuenta.';
       const lower = raw.toLowerCase();
-      const message = lower.includes('invalid_or_expired_student_code')
-        ? 'El código ya fue utilizado o expiró. Pide al estudiante un código nuevo.'
+      if (lower.includes('invalid_or_expired_student_code')) {
+        setPendingCompletion(true);
+        setError('El código no es válido, ya fue utilizado o expiró. Ingresa un código vigente del estudiante para completar la vinculación sin crear otra cuenta.');
+        return;
+      }
+      const message = lower.includes('parent_profile_role_conflict')
+        ? 'Esta cuenta ya tiene un tipo de perfil incompatible con el registro de padre. Inicia sesión con la cuenta correcta o contacta al administrador.'
+        : lower.includes('invalid_or_expired_student_code')
+          ? 'El código no es válido, ya fue utilizado o expiró. Pide al estudiante un código nuevo.'
         : lower.includes('student_parent_limit_reached')
           ? 'Este estudiante ya tiene el máximo de acudientes vinculados.'
           : lower.includes('invalid_relationship')
@@ -106,7 +133,9 @@ export function ParentRegisterPage() {
                 <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <Input value={form.studentCode} onChange={(e) => set('studentCode', e.target.value.toUpperCase())} placeholder="QB-XXXXXXXX" className="pl-9 font-mono tracking-wider" autoComplete="off" maxLength={11} />
               </div>
-              <p className="mt-2 text-xs text-slate-500">El código se comprobará y consumirá de forma segura al completar la vinculación después de crear tu cuenta. No compartas este código.</p>
+              <p className="mt-2 text-xs text-slate-500">{pendingCompletion
+                ? 'Tu cuenta ya fue creada. Corrige el código aquí; no vuelvas a registrarte.'
+                : 'El código se comprobará y consumirá de forma segura al completar la vinculación después de crear tu cuenta. No compartas este código.'}</p>
             </div>
 
             <Field label="Nombre completo" value={form.name} onChange={(v) => set('name', v)} placeholder="Tu nombre completo" icon={<User className="h-4 w-4" />} />
@@ -134,7 +163,7 @@ export function ParentRegisterPage() {
 
             {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
             <Button type="submit" disabled={creating} className="w-full rounded-xl bg-blue-600 py-6 font-black text-white hover:bg-blue-700 disabled:opacity-50">
-              {creating ? 'Creando cuenta…' : 'Crear cuenta de Padre de Familia'}
+              {creating ? (pendingCompletion ? 'Completando vinculación…' : 'Creando cuenta…') : (pendingCompletion ? 'Reintentar vinculación' : 'Crear cuenta de Padre de Familia')}
             </Button>
           </form>
         </section>
