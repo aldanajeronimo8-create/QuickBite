@@ -133,11 +133,11 @@ try {
   'School admin can see a membership belonging to another school/user.');
 
   const adminAuthorization = await client.query(
-    'SELECT public.has_active_school_membership($1, ARRAY[\\'school_admin\\']) AS own_school, public.has_active_school_membership($2, NULL) AS other_school, public.has_active_school_membership($1, ARRAY[\\'staff\\']) AS wrong_role',
+    'SELECT public.has_active_school_membership($1, ARRAY[\'school_admin\']) AS own_school, public.has_active_school_membership($2, NULL) AS other_school, public.has_active_school_membership($1, ARRAY[\'staff\']) AS wrong_role',
     [schoolA, schoolB],
   );
   assert(adminAuthorization.rows[0].own_school === true,
-    'School admin membership helper rejected the admin\\'s own active school.');
+    'School admin membership helper rejected the admin\'s own active school.');
   assert(adminAuthorization.rows[0].other_school === false,
     'School admin membership helper authorized a different school.');
   assert(adminAuthorization.rows[0].wrong_role === false,
