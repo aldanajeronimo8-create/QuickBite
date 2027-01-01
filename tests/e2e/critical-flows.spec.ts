@@ -189,6 +189,9 @@ test.describe('critical functional flows @student', () => {
     const retainedMetadata = await browserAuth.auth.getUser();
     expect(retainedMetadata.data.user?.user_metadata?.pending_student_code).toBe(expiredCode);
 
+    await page.getByRole('button', { name: /cerrar sesión/i }).first().click();
+    await page.waitForURL((current) => current.pathname === '/login', { timeout: 15_000 });
+
     const confirmedEmail = `parent-confirmed-${randomUUID()}@example.invalid`;
     const confirmedCode = `QB-${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
     const legacyCodeInsert = await adminDb.from('family_link_codes').insert({
