@@ -144,6 +144,7 @@ test.describe('critical functional flows @student', () => {
     await page.waitForFunction(
       () => window.location.pathname === '/parent/family' ||
         Boolean(document.querySelector('[role="alert"]')?.textContent?.trim()),
+      undefined,
       { timeout: 30_000 },
     );
     const recoveryAlert = page.getByRole('alert');
@@ -154,7 +155,7 @@ test.describe('critical functional flows @student', () => {
         'Browser errors: ' + JSON.stringify(state.errors),
       ].join('\\n'));
     }
-    await expect(page).toHaveURL(/\\/parent\\/family(?:$|[?#])/);
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/parent/family');
 
     const parentProfile = await adminDb.from('profiles').select('id,role').eq('email', parentEmail).single();
     if (parentProfile.error) throw parentProfile.error;
@@ -305,9 +306,28 @@ test.describe('critical functional flows @student', () => {
     await expect(page.locator('#login-email')).toBeVisible();
 
     const confirmedEmail = `parent-confirmed-${randomUUID()}@example.invalid`;
+    const confirmedStudentEmail = `student-confirmed-${randomUUID()}@example.invalid`;
+    // The first student's two parent slots are deliberately full after the
+    // concurrent-redemption check below. Use a separate student for this
+    // independent confirmed-account recovery scenario.
+    const confirmedStudent = await adminDb.auth.admin.createUser({
+      email: confirmedStudentEmail,
+      password,
+      email_confirm: true,
+      user_metadata: { full_name: 'Estudiante confirmado E2E', role: 'student' },
+    });
+    if (confirmedStudent.error) throw confirmedStudent.error;
+    const confirmedStudentProfile = await adminDb.from('profiles')
+      .select('id,role,active')
+      .eq('id', confirmedStudent.data.user.id)
+      .single();
+    if (confirmedStudentProfile.error) throw confirmedStudentProfile.error;
+    expect(confirmedStudentProfile.data.role).toBe('student');
+    expect(confirmedStudentProfile.data.active).toBe(true);
+
     const confirmedCode = `QB-${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
     const legacyCodeInsert = await adminDb.from('family_link_codes').insert({
-      student_user_id: studentResult.data.id,
+      student_user_id: confirmedStudentProfile.data.id,
       code: confirmedCode,
       expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     });
@@ -343,7 +363,7 @@ test.describe('critical functional flows @student', () => {
     const confirmedLink = await adminDb.from('parent_student_links')
       .select('id,relationship,active')
       .eq('parent_user_id', confirmedProfile.data.id)
-      .eq('student_user_id', studentResult.data.id)
+      .eq('student_user_id', confirmedStudentProfile.data.id)
       .single();
     if (confirmedLink.error) throw confirmedLink.error;
     expect(confirmedLink.data.active).toBe(true);
