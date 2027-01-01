@@ -115,23 +115,6 @@ try {
   assert(parentAuthorization.rows[0].wrong_role === false,
     'Parent membership helper accepted a role the parent does not hold.');
 
-  await client.query('RESET ROLE');
-  await client.query('SET LOCAL ROLE authenticated');
-  await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [adminId]);
-  await client.query(
-    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1::text, 'role', 'authenticated')::text, true)",
-    [adminId],
-  );
-
-  const adminSchools = await client.query('SELECT id FROM public.schools ORDER BY id');
-  assert(adminSchools.rowCount === 1 && adminSchools.rows[0].id === schoolA,
-    'School admin from school A can see another school or cannot see its own school.');
-  const adminMemberships = await client.query('SELECT school_id, role FROM public.school_memberships');
-  assert(adminMemberships.rowCount === 1
-    && adminMemberships.rows[0].school_id === schoolA
-    && adminMemberships.rows[0].role === 'school_admin',
-  'School admin can see a membership belonging to another school/user.');
-
   // An active membership must not keep a suspended or archived tenant accessible.
   await client.query('RESET ROLE');
   await client.query("UPDATE public.schools SET status = 'suspended' WHERE id = $1", [schoolB]);
@@ -152,6 +135,23 @@ try {
     'An active membership incorrectly authorizes access to a suspended school.');
   await client.query('RESET ROLE');
   await client.query("UPDATE public.schools SET status = 'active' WHERE id = $1", [schoolB]);
+
+  await client.query('RESET ROLE');
+  await client.query('SET LOCAL ROLE authenticated');
+  await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [adminId]);
+  await client.query(
+    "SELECT set_config('request.jwt.claims', json_build_object('sub', $1::text, 'role', 'authenticated')::text, true)",
+    [adminId],
+  );
+
+  const adminSchools = await client.query('SELECT id FROM public.schools ORDER BY id');
+  assert(adminSchools.rowCount === 1 && adminSchools.rows[0].id === schoolA,
+    'School admin from school A can see another school or cannot see its own school.');
+  const adminMemberships = await client.query('SELECT school_id, role FROM public.school_memberships');
+  assert(adminMemberships.rowCount === 1
+    && adminMemberships.rows[0].school_id === schoolA
+    && adminMemberships.rows[0].role === 'school_admin',
+  'School admin can see a membership belonging to another school/user.');
 
   const adminAuthorization = await client.query(
     'SELECT public.has_active_school_membership($1, ARRAY[\'school_admin\']) AS own_school, public.has_active_school_membership($2, NULL) AS other_school, public.has_active_school_membership($1, ARRAY[\'staff\']) AS wrong_role',
