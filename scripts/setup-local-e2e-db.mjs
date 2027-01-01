@@ -14,12 +14,14 @@ const parsedDatabaseUrl = new URL(databaseUrl);
 if (
   !['postgres:', 'postgresql:'].includes(parsedDatabaseUrl.protocol) ||
   !['localhost', '127.0.0.1'].includes(parsedDatabaseUrl.hostname) ||
-  parsedDatabaseUrl.port !== '54322' ||
+  !/^\\d{1,5}$/.test(parsedDatabaseUrl.port) ||
+  Number(parsedDatabaseUrl.port) < 1 ||
+  Number(parsedDatabaseUrl.port) > 65535 ||
   parsedDatabaseUrl.pathname !== '/postgres' ||
   decodeURIComponent(parsedDatabaseUrl.username) !== 'postgres'
 ) {
   throw new Error(
-    'Refusing to apply E2E migrations outside local Supabase at 127.0.0.1:54322/postgres.',
+    'Refusing to apply E2E migrations outside a loopback local Supabase postgres database.',
   );
 }
 
