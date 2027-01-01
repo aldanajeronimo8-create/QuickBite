@@ -18,7 +18,10 @@ AS $function$
     AND EXISTS (
       SELECT 1
       FROM public.school_memberships AS membership
+      JOIN public.schools AS school
+        ON school.id = membership.school_id
       WHERE membership.school_id = p_school_id
+        AND school.status = 'active'
         AND membership.user_id = (SELECT auth.uid())
         AND membership.status = 'active'
         AND (
