@@ -83,7 +83,7 @@ export function ParentRegisterPage() {
 
       if (!data.session) {
         toast.success('Cuenta creada. Revisa tu correo para confirmar la cuenta y luego inicia sesión como Padre de Familia.', { duration: 10000 });
-        navigate('/');
+        navigate('/login?preview_role=parent');
         return;
       }
 
@@ -101,13 +101,13 @@ export function ParentRegisterPage() {
       }
       const message = lower.includes('parent_profile_role_conflict')
         ? 'Esta cuenta ya tiene un tipo de perfil incompatible con el registro de padre. Inicia sesión con la cuenta correcta o contacta al administrador.'
-        : lower.includes('invalid_or_expired_student_code')
-          ? 'El código no es válido, ya fue utilizado o expiró. Pide al estudiante un código nuevo.'
         : lower.includes('student_parent_limit_reached')
           ? 'Este estudiante ya tiene el máximo de acudientes vinculados.'
-          : lower.includes('invalid_relationship')
-            ? 'Selecciona una relación válida con el estudiante.'
-            : raw;
+          : lower.includes('parent_child_limit_reached')
+            ? 'Esta cuenta ya tiene el máximo de estudiantes vinculados.'
+            : lower.includes('invalid_relationship')
+              ? 'Selecciona una relación válida con el estudiante.'
+              : raw;
       setError(message);
     } finally { setCreating(false); }
   };
