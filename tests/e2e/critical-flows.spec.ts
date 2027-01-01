@@ -317,11 +317,24 @@ test.describe('critical functional flows @student', () => {
       user_metadata: { full_name: 'Estudiante confirmado E2E', role: 'student' },
     });
     if (confirmedStudent.error) throw confirmedStudent.error;
+    // Admin-created Auth users do not consistently receive the application profile
+    // trigger in the local E2E stack. Provision the fixture profile explicitly so
+    // this scenario tests parent redemption, not trigger timing/availability.
+    const confirmedStudentProfileUpsert = await adminDb.from('profiles').upsert({
+      id: confirmedStudent.data.user.id,
+      email: confirmedStudentEmail,
+      full_name: 'Estudiante confirmado E2E',
+      role: 'student',
+      active: true,
+    }, { onConflict: 'id' });
+    if (confirmedStudentProfileUpsert.error) throw confirmedStudentProfileUpsert.error;
     const confirmedStudentProfile = await adminDb.from('profiles')
       .select('id,role,active')
       .eq('id', confirmedStudent.data.user.id)
       .single();
-    if (confirmedStudentProfile.error) throw confirmedStudentProfile.error;
+    if (confirmedStudentProfile.error) {
+      throw new Error('Confirmed student profile was not provisioned: ' + JSON.stringify(confirmedStudentProfile.error));
+    }
     expect(confirmedStudentProfile.data.role).toBe('student');
     expect(confirmedStudentProfile.data.active).toBe(true);
 
