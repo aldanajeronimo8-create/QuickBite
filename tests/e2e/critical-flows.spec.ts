@@ -279,8 +279,10 @@ test.describe('critical functional flows @student', () => {
 
     await Promise.all(concurrentClients.map((client) => client.auth.signOut()));
 
-    await page.getByRole('button', { name: /cerrar sesión/i }).first().click();
-    await page.waitForURL((current) => current.pathname === '/login', { timeout: 15_000 });
+    // Registration/redeem may leave the browser unauthenticated while email confirmation is pending.
+    // Start the independent confirmed-account recovery flow from its public entry point.
+    await page.goto('/login');
+    await expect(page.getByRole('button', { name: /iniciar sesión como padre/i })).toBeVisible();
 
     const confirmedEmail = `parent-confirmed-${randomUUID()}@example.invalid`;
     const confirmedCode = `QB-${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
