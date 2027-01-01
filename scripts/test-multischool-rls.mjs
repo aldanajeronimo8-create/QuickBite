@@ -113,10 +113,16 @@ try {
     'Parent membership helper accepted a role the parent does not hold.');
 
   const writePrivileges = await client.query(
-    "SELECT has_table_privilege('authenticated', 'public.schools', 'INSERT') AS can_insert_school, has_table_privilege('authenticated', 'public.school_memberships', 'INSERT') AS can_insert_membership",
+    "SELECT " +
+      "has_table_privilege('authenticated', 'public.schools', 'INSERT') OR " +
+      "has_table_privilege('authenticated', 'public.schools', 'UPDATE') OR " +
+      "has_table_privilege('authenticated', 'public.schools', 'DELETE') AS can_write_schools, " +
+      "has_table_privilege('authenticated', 'public.school_memberships', 'INSERT') OR " +
+      "has_table_privilege('authenticated', 'public.school_memberships', 'UPDATE') OR " +
+      "has_table_privilege('authenticated', 'public.school_memberships', 'DELETE') AS can_write_memberships",
   );
-  assert(!writePrivileges.rows[0].can_insert_school && !writePrivileges.rows[0].can_insert_membership,
-    'Browser role unexpectedly has direct write access to school tenancy tables.');
+  assert(!writePrivileges.rows[0].can_write_schools && !writePrivileges.rows[0].can_write_memberships,
+    'Browser role unexpectedly has direct INSERT, UPDATE, or DELETE access to school tenancy tables.');
 
   const functionPrivileges = await client.query(
     "SELECT has_function_privilege('anon', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS anon_can_execute, has_function_privilege('authenticated', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS authenticated_can_execute, CASE WHEN to_regprocedure('public.validate_student_link_code(text)') IS NULL THEN false ELSE has_function_privilege('anon', 'public.validate_student_link_code(text)', 'EXECUTE') END AS anon_can_validate_parent_code, CASE WHEN to_regprocedure('public.validate_student_link_code(text)') IS NULL THEN false ELSE has_function_privilege('authenticated', 'public.validate_student_link_code(text)', 'EXECUTE') END AS authenticated_can_validate_parent_code, has_function_privilege('anon', 'public.link_parent_to_student(text,text)', 'EXECUTE') AS anon_can_link_parent, has_function_privilege('authenticated', 'public.link_parent_to_student(text,text)', 'EXECUTE') AS authenticated_can_link_parent, has_function_privilege('anon', 'public.complete_pending_parent_registration()', 'EXECUTE') AS anon_can_complete_parent, has_function_privilege('authenticated', 'public.complete_pending_parent_registration()', 'EXECUTE') AS authenticated_can_complete_parent, has_function_privilege('anon', 'public.complete_parent_registration(text,text)', 'EXECUTE') AS anon_can_complete_parent_direct, has_function_privilege('authenticated', 'public.complete_parent_registration(text,text)', 'EXECUTE') AS authenticated_can_complete_parent_direct, has_function_privilege('anon', 'public.get_or_create_student_code(boolean,uuid)', 'EXECUTE') AS anon_can_generate_student_code, has_function_privilege('authenticated', 'public.get_or_create_student_code(boolean,uuid)', 'EXECUTE') AS authenticated_can_generate_student_code",
