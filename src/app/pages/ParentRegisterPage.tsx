@@ -86,7 +86,7 @@ export function ParentRegisterPage() {
       toast.success('¡Cuenta creada y estudiante vinculado correctamente!');
       navigate('/parent/family');
     } catch (err) {
-      const raw = err instanceof Error ? err.message : 'No fue posible crear la cuenta.';
+      const raw = err instanceof Error ? err.message : err && typeof err === 'object' && 'message' in err && typeof err.message === 'string' ? err.message : 'No fue posible crear la cuenta.';
       const lower = raw.toLowerCase();
       if (lower.includes('invalid_or_expired_student_code')) {
         setPendingCompletion(true);
