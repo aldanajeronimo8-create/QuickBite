@@ -5,7 +5,10 @@ import { toast } from 'sonner';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { requireSupabaseClient } from '../../lib/supabase';
+import { requireSupabaseClient, setAuthContext } from '../../lib/supabase';
+import { getProfile } from '../../repositories/quickbiteRepository';
+import { canAccessParent } from '../../lib/access';
+import { useAuthStore } from '../../store/authStore';
 import { QuickBiteLogo } from '../components/brand/QuickBiteLogo';
 
 const RELATIONSHIP_OPTIONS = [
@@ -28,6 +31,29 @@ export function ParentRegisterPage() {
   const [creating, setCreating] = useState(false);
   const [pendingCompletion, setPendingCompletion] = useState(false);
   const [error, setError] = useState('');
+  const enterParentFamily = async () => {
+    const client = requireSupabaseClient();
+    const [{ data: userData, error: userError }, { data: sessionData, error: sessionError }] = await Promise.all([
+      client.auth.getUser(),
+      client.auth.getSession(),
+    ]);
+    if (userError) throw userError;
+    if (sessionError) throw sessionError;
+    if (!userData.user || !sessionData.session) throw new Error('La sesión de padre no está disponible. Inicia sesión nuevamente.');
+
+    const profile = await getProfile(userData.user.id);
+    if (!profile || !profile.active || !canAccessParent(profile.role)) {
+      throw new Error('No se pudo validar el perfil activo de Padre de Familia.');
+    }
+
+    useAuthStore.setState({
+      user: profile,
+      session: { token: sessionData.session.access_token },
+      loading: false,
+    });
+    navigate('/parent/family');
+  };
+
   const set = (field: keyof typeof form, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
     setError('');
@@ -46,6 +72,7 @@ export function ParentRegisterPage() {
     let authenticatedAfterSignup = false;
     try {
       const client = requireSupabaseClient();
+      setAuthContext('user');
       const email = form.email.trim().toLowerCase();
       const code = normalizedCode;
 
@@ -56,8 +83,8 @@ export function ParentRegisterPage() {
         });
         if (completionError) throw completionError;
 
+        await enterParentFamily();
         toast.success('¡Vinculación completada correctamente!');
-        navigate('/parent/family');
         return;
       }
 
@@ -83,8 +110,8 @@ export function ParentRegisterPage() {
       authenticatedAfterSignup = true;
       const { error: completeError } = await client.rpc('complete_parent_registration', { p_student_code: code, p_relationship: form.relationship });
       if (completeError) throw completeError;
+      await enterParentFamily();
       toast.success('¡Cuenta creada y estudiante vinculado correctamente!');
-      navigate('/parent/family');
     } catch (err) {
       const raw = err instanceof Error ? err.message : err && typeof err === 'object' && 'message' in err && typeof err.message === 'string' ? err.message : 'No fue posible crear la cuenta.';
       const lower = raw.toLowerCase();
