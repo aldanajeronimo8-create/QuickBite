@@ -67,6 +67,10 @@ test.describe('critical functional flows @student', () => {
       await healthy(page, state);
       await expect(page.locator('input,button').first()).toBeVisible();
     }
+    await page.goto('/register-parent');
+    await expect(page.getByRole('button', { name: /^verificar$/i })).toHaveCount(0);
+    await expect(page.getByPlaceholder('QB-XXXXXXXX')).toBeVisible();
+    await expect(page.getByText(/se comprobará y consumirá de forma segura/i)).toBeVisible();
   });
 
   test('student menu supports search, category filtering and cart lifecycle', async ({ page, e2eAuth }) => {
