@@ -145,7 +145,7 @@ try {
   assert(suspendedSchoolRows.rowCount === 0,
     'Parent can still discover a suspended school.');
   const suspendedSchoolAuthorization = await client.query(
-    'SELECT public.has_active_school_membership($1, ARRAY[\\'parent\\']) AS allowed',
+    'SELECT public.has_active_school_membership($1, ARRAY[\'parent\']) AS allowed',
     [schoolB],
   );
   assert(suspendedSchoolAuthorization.rows[0].allowed === false,
