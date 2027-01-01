@@ -20,6 +20,19 @@ This is a schema-level inventory, not a row-level data export. It was prepared f
 | Reporting, audit and operations | `audit_logs`, `system_audit_logs`, `system_health_checks`, `system_alerts`, `daily_summaries`, `report_periods`, `automation_jobs`, `automation_settings`, `api_rate_limits` | Operational/audit data should carry school context where it describes a school's activity; platform-level health/config may remain global | Preserve platform-level records separately. Do not expose audit or automation tables directly to browser roles. |
 | Platform security/configuration | `app_secrets`, `protected_admins`, `protected_first_access_attempts`, `staff_roles` | Platform-owned unless a future explicit per-school configuration model is designed | Secrets and protected-admin controls must not become school-readable. Review `staff_roles` before mapping it to school memberships. |
 
+## Production foreign-key dependency map (read-only catalog inspection)
+
+A read-only query against `information_schema` confirmed the following dependency chains in the live schema. This is structural metadata only; no production records were selected.
+
+- **Academic chain:** `academic_sections -> academic_grades -> academic_courses`. `profiles` points to section, grade and course independently; `recess_schedule_targets` points to section, grade, course and schedule. A tenant migration must validate that all four academic references resolve to the same school, rather than merely adding independent `school_id` columns.
+- **Catalog chain:** `categories -> products`; product children include nutrition, allergens, stock settings, weekly menu items, demand observations, inventory movements, favorites, reviews and loyalty rewards/redemptions. Product-linked records must inherit the product's school. Category deletion currently sets product category to null, so tenant constraints must preserve that behavior where appropriate.
+- **Order chain:** `profiles -> orders -> order_items`; order-linked dependents include notifications, cancellation requests, wallet transactions, loyalty point ledger, and product reviews. `orders` also references pickup slots and recess schedules. Child tenant identity must be derived from and constrained to the order, not accepted independently from a browser payload.
+- **Family chain:** `profiles` is referenced by parent/student links, active-student context, family link codes, food blocks, dietary profiles, ingredient blocks, spending limits, waitlist and reviews. A parent/student relationship must become school-scoped; global profile identity remains shared across schools.
+- **Wallet chain:** wallet accounts, transactions and top-up requests reference profiles; transactions may also reference orders. A wallet transaction therefore needs a consistent school scope with both the account and referenced order. The current FK graph alone does not prove the intended wallet uniqueness model; inspect indexes/constraints before designing the conversion.
+- **Important structural gap:** several operational settings/configuration tables have no FK edge to a school or tenant-owned parent. Their ownership cannot be safely inferred through FK traversal and must be classified explicitly before any tenant rollout.
+
+The FK metadata includes delete actions (CASCADE, SET NULL, RESTRICT and NO ACTION). Any composite tenant foreign-key migration must preserve the existing lifecycle semantics; do not replace these constraints wholesale without reviewing deletion behavior.
+
 ## Existing authorization and exposure observations
 
 - All application tables in `public` currently report RLS enabled; `FORCE ROW LEVEL SECURITY` is not enabled on those tables.
@@ -34,7 +47,7 @@ This is a schema-level inventory, not a row-level data export. It was prepared f
 
 1. Introduce only the school registry and membership edge, with RLS and least-privilege grants. Keep membership self-read only initially; school-admin membership management should be added through a separately reviewed authorization path.
 2. Add `school_id` to parent tables in small, reversible migrations. Backfill only after a verified mapping exists; never guess a school's ownership from global admin or profile role.
-3. Add composite foreign keys/constraints so child records cannot reference a parent in another school.
+3. Add composite foreign keys/constraints so child records cannot reference a parent in another school, preserving current FK delete semantics.
 4. Convert policies from global admin checks to school-membership checks. Keep student/parent ownership predicates in addition to tenant checks.
 5. Update RPCs, views, Storage policies, Realtime subscriptions and Edge Functions. Preserve the checkout transaction, order immutability rules, and service-role isolation.
 6. Test with two synthetic schools and at least one admin/student/parent identity per school. Assert cross-school SELECT, INSERT, UPDATE, DELETE, RPC, Storage and Realtime isolation.
