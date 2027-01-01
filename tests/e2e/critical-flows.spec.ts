@@ -578,6 +578,30 @@ test.describe('critical functional flows @student', () => {
     await reportPage.close();
   });
 
+  test('official Ritena logo assets load on login and each main role surface', async ({ browser, e2eAuth }) => {
+    const assertOfficialLogoLoads = async (page: import('@playwright/test').Page) => {
+      const logo = page.locator('.qb-logo img').first();
+      await expect(logo).toBeVisible();
+      await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+    };
+
+    const loginPage = await browser.newPage();
+    await loginPage.goto('/login');
+    await assertOfficialLogoLoads(loginPage);
+    await loginPage.close();
+
+    for (const role of ['student', 'parent', 'admin'] as const) {
+      const page = await browser.newPage();
+      const state = await monitor(page);
+      await login(page, role, e2eAuth);
+      const route = role === 'student' ? '/menu' : role === 'parent' ? '/parent/family' : '/admin';
+      await page.goto(route);
+      await healthy(page, state);
+      await assertOfficialLogoLoads(page);
+      await page.close();
+    }
+  });
+
   test('theme preference remains account-specific across logout and login', async ({ browser, e2eAuth }) => {
     const studentPage = await browser.newPage();
     const studentState = await monitor(studentPage);
