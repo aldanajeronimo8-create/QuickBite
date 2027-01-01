@@ -113,12 +113,18 @@ try {
     'Browser role unexpectedly has direct write access to school tenancy tables.');
 
   const functionPrivileges = await client.query(
-    "SELECT has_function_privilege('anon', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS anon_can_execute, has_function_privilege('authenticated', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS authenticated_can_execute, CASE WHEN to_regprocedure('public.validate_student_link_code(text)') IS NULL THEN false ELSE has_function_privilege('anon', 'public.validate_student_link_code(text)', 'EXECUTE') END AS anon_can_validate_parent_code, CASE WHEN to_regprocedure('public.validate_student_link_code(text)') IS NULL THEN false ELSE has_function_privilege('authenticated', 'public.validate_student_link_code(text)', 'EXECUTE') END AS authenticated_can_validate_parent_code",
+    "SELECT has_function_privilege('anon', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS anon_can_execute, has_function_privilege('authenticated', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS authenticated_can_execute, CASE WHEN to_regprocedure('public.validate_student_link_code(text)') IS NULL THEN false ELSE has_function_privilege('anon', 'public.validate_student_link_code(text)', 'EXECUTE') END AS anon_can_validate_parent_code, CASE WHEN to_regprocedure('public.validate_student_link_code(text)') IS NULL THEN false ELSE has_function_privilege('authenticated', 'public.validate_student_link_code(text)', 'EXECUTE') END AS authenticated_can_validate_parent_code, has_function_privilege('anon', 'public.link_parent_to_student(text,text)', 'EXECUTE') AS anon_can_link_parent, has_function_privilege('authenticated', 'public.link_parent_to_student(text,text)', 'EXECUTE') AS authenticated_can_link_parent, has_function_privilege('anon', 'public.complete_pending_parent_registration()', 'EXECUTE') AS anon_can_complete_parent, has_function_privilege('authenticated', 'public.complete_pending_parent_registration()', 'EXECUTE') AS authenticated_can_complete_parent, has_function_privilege('anon', 'public.get_or_create_student_code(boolean,uuid)', 'EXECUTE') AS anon_can_generate_student_code, has_function_privilege('authenticated', 'public.get_or_create_student_code(boolean,uuid)', 'EXECUTE') AS authenticated_can_generate_student_code",
   );
   assert(!functionPrivileges.rows[0].anon_can_execute && functionPrivileges.rows[0].authenticated_can_execute,
     'School membership helper execute grants are not restricted to authenticated users.');
   assert(!functionPrivileges.rows[0].anon_can_validate_parent_code && !functionPrivileges.rows[0].authenticated_can_validate_parent_code,
     'Student link-code validation remains executable by a browser role; the code-enumeration oracle must be closed.');
+  assert(!functionPrivileges.rows[0].anon_can_link_parent && functionPrivileges.rows[0].authenticated_can_link_parent,
+    'Family-code redemption must be callable only by authenticated users.');
+  assert(!functionPrivileges.rows[0].anon_can_complete_parent && functionPrivileges.rows[0].authenticated_can_complete_parent,
+    'Pending parent registration completion must be callable only by authenticated users.');
+  assert(!functionPrivileges.rows[0].anon_can_generate_student_code && functionPrivileges.rows[0].authenticated_can_generate_student_code,
+    'Student family-code generation must be callable only by authenticated users.');
 
   await client.query("SELECT set_config('request.jwt.claim.sub', '', true)");
   await client.query("SELECT set_config('request.jwt.claims', '{\"role\":\"authenticated\"}', true)");
