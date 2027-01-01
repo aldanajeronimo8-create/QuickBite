@@ -279,10 +279,12 @@ test.describe('critical functional flows @student', () => {
 
     await Promise.all(concurrentClients.map((client) => client.auth.signOut()));
 
-    // Registration/redeem may leave the browser unauthenticated while email confirmation is pending.
-    // Start the independent confirmed-account recovery flow from its public entry point.
-    await page.goto('/login');
-    await expect(page.getByRole('button', { name: /iniciar sesión como padre/i })).toBeVisible();
+    // Open the public parent-login mode directly. The default login screen starts in
+    // student mode, and switching modes re-renders the selector; this flow tests
+    // confirmed-parent recovery, not the selector's transition behavior.
+    await page.goto('/login?preview_role=parent');
+    await expect(page.getByRole('heading', { name: 'Padre de familia' })).toBeVisible();
+    await expect(page.locator('#login-email')).toBeVisible();
 
     const confirmedEmail = `parent-confirmed-${randomUUID()}@example.invalid`;
     const confirmedCode = `QB-${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
@@ -304,8 +306,8 @@ test.describe('critical functional flows @student', () => {
     });
     if (confirmedUser.error) throw confirmedUser.error;
 
-    await page.goto('/login');
-    await page.getByRole('button', { name: /iniciar sesión como padre/i }).click();
+    await page.goto('/login?preview_role=parent');
+    await expect(page.getByRole('heading', { name: 'Padre de familia' })).toBeVisible();
     await page.locator('#login-email').fill(confirmedEmail);
     await page.locator('#login-password').fill(password);
     await page.getByRole('button', { name: /^iniciar sesión$/i }).click();
