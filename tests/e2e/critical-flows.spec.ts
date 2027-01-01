@@ -131,6 +131,11 @@ test.describe('critical functional flows @student', () => {
     const noPrematureProfile = await adminDb.from('profiles').select('id').eq('email', parentEmail).maybeSingle();
     if (noPrematureProfile.error) throw noPrematureProfile.error;
     expect(noPrematureProfile.data).toBeNull();
+    const authUsers = await adminDb.auth.admin.listUsers({ page: 1, perPage: 1000 });
+    if (authUsers.error) throw authUsers.error;
+    const pendingParentUser = authUsers.data.users.find((user) => user.email === parentEmail);
+    expect(pendingParentUser).toBeDefined();
+    expect(pendingParentUser?.user_metadata?.pending_student_code).toBeUndefined();
 
     await page.getByPlaceholder('QB-XXXXXXXXXXXXXXXX').fill(validCode);
     await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
@@ -172,10 +177,13 @@ test.describe('critical functional flows @student', () => {
     expect(replay.error?.message).toMatch(/invalid_or_expired_student_code/i);
 
     const metadataUpdate = await browserAuth.auth.updateUser({
-      data: { pending_student_code: expiredCode, pending_relationship: 'Madre' },
+      data: { full_name: 'Nombre que no debe persistir' },
     });
     if (metadataUpdate.error) throw metadataUpdate.error;
-    const expiredRedemption = await browserAuth.rpc('complete_pending_parent_registration');
+    const expiredRedemption = await browserAuth.rpc('complete_parent_registration', {
+      p_student_code: expiredCode,
+      p_relationship: 'Madre',
+    });
     expect(expiredRedemption.error?.message).toMatch(/invalid_or_expired_student_code/i);
 
     const expiredRow = await adminDb.from('family_link_codes')
@@ -186,8 +194,12 @@ test.describe('critical functional flows @student', () => {
     expect(expiredRow.data.used_at).toBeNull();
     expect(expiredRow.data.used_by_parent_user_id).toBeNull();
 
-    const retainedMetadata = await browserAuth.auth.getUser();
-    expect(retainedMetadata.data.user?.user_metadata?.pending_student_code).toBe(expiredCode);
+    const profileAfterFailedRedemption = await adminDb.from('profiles')
+      .select('full_name')
+      .eq('id', parentProfile.data.id)
+      .single();
+    if (profileAfterFailedRedemption.error) throw profileAfterFailedRedemption.error;
+    expect(profileAfterFailedRedemption.data.full_name).toBe('Acudiente E2E');
 
     await page.getByRole('button', { name: /cerrar sesión/i }).first().click();
     await page.waitForURL((current) => current.pathname === '/login', { timeout: 15_000 });
@@ -208,8 +220,6 @@ test.describe('critical functional flows @student', () => {
       user_metadata: {
         full_name: 'Acudiente confirmado E2E',
         role: 'parent',
-        pending_student_code: invalidCode,
-        pending_relationship: 'Madre',
       },
     });
     if (confirmedUser.error) throw confirmedUser.error;
