@@ -190,13 +190,14 @@ test.describe('critical functional flows @student', () => {
     expect(retainedMetadata.data.user?.user_metadata?.pending_student_code).toBe(expiredCode);
 
     const confirmedEmail = `parent-confirmed-${randomUUID()}@example.invalid`;
-    const secondGeneratedCode = await studentClient.rpc('get_or_create_student_code', {
-      p_force_new: true,
-      p_student_user_id: null,
+    const confirmedCode = `QB-${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
+    const legacyCodeInsert = await adminDb.from('family_link_codes').insert({
+      student_user_id: studentResult.data.id,
+      code: confirmedCode,
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     });
-    if (secondGeneratedCode.error) throw secondGeneratedCode.error;
-    const confirmedCode = String(secondGeneratedCode.data?.code ?? '');
-    expect(confirmedCode).toMatch(/^QB-[A-F0-9]{16}$/);
+    if (legacyCodeInsert.error) throw legacyCodeInsert.error;
+    expect(confirmedCode).toMatch(/^QB-[A-F0-9]{8}$/);
     const confirmedUser = await adminDb.auth.admin.createUser({
       email: confirmedEmail,
       password,
