@@ -26,11 +26,11 @@ The body requires `auth.uid() IS NOT NULL` and checks the protected-account app-
 
 ### `public.db_pre_request()`
 
-This function reads PostgREST request metadata and rate-limits write requests by IP, authenticated actor and route. It does not return protected data. Its anonymous execution may be required by the configured PostgREST pre-request hook. Confirm the active `pgrst.db_pre_request` setting and keep its search path pinned. Do not revoke blindly.
+This function reads PostgREST request metadata and rate-limits write requests by IP, authenticated actor and route. It does not return protected data. Its anonymous execution is required by the active PostgREST pre-request hook: the database role setting `authenticator.pgrst.db_pre_request=public.db_pre_request` was confirmed in the live catalog. Keep its execute permission and pinned search path; revoking it could break the API-wide write guard.
 
 ### `public.validate_student_link_code(text)`
 
-This function is callable by `anon` and returns whether a supplied active family-link code exists. That is an enumeration oracle for valid codes. The database pre-request hook rate-limits writes, but the function's RPC is itself a POST and the observed rate limit is 300 writes per five-minute IP/actor/route bucket. This is a warning, not proof of exploitability: inspect code entropy, expiration, call sites and any additional gateway controls. Recommended remediation is to move validation behind an authenticated/short-lived flow or a narrowly rate-limited Edge endpoint, add attempt limits, and avoid returning a reusable validity signal. Do not change this function until its registration flow is tested locally.
+This function is callable by `anon` and returns whether a supplied active family-link code exists. That is an enumeration oracle for valid codes. The database pre-request hook rate-limits writes by IP/actor/route to 300 requests per five-minute bucket, but this is not a sufficient proof of resistance to code enumeration. Code entropy, generation, expiration and any upstream controls still need verification. Recommended remediation is to remove the public boolean oracle from the registration flow, keep the authoritative code check inside the authenticated `link_parent_to_student` transaction, and add per-account/IP attempt controls on the replacement flow. Do not revoke or change this function until its current frontend call site and local registration flow have been migrated and tested.
 
 ## Edge Function review
 
@@ -73,3 +73,40 @@ A read-only source scan of the 84 authenticated-callable functions found 77 whos
 These seven functions are priority candidates for tenant-aware tests. Do not change them simply because the heuristic did not find an explicit `auth.uid()`: several are deliberately public-read or delegate authorization to another helper. Review the helper bodies, product/order school context and intended client call sites first.
 
 The 77 functions with an obvious actor/role marker still require manual review for authorization of the *target* school and row. A global `is_admin()` check is not a school-admin check, and an `auth.uid()` check does not prove that a user belongs to the row's school.
+
+## Follow-up read-only review — privileged RPCs and policy surface (2026-12-31)
+
+The live production catalog was re-queried after the initial review. No production writes were made.
+
+### Confirmed control behavior
+
+- `public.db_pre_request()` is configured for the PostgREST `authenticator` role as `pgrst.db_pre_request=public.db_pre_request`. Keep it callable; it is an active API write-rate-limit hook, not an unused public RPC.
+- `public.can_use_protected_account()` returns only a boolean and returns false when `auth.uid()` is null. Its anonymous execute grant is not, by itself, a data disclosure; validate the client flow before changing grants.
+- `public.link_parent_to_student(text,text)` requires an authenticated caller, a permitted parent role and an active unused code, and locks the code row before creating the link. However, it has no school-membership or same-school check. That is a tenant-boundary blocker, not a safe standalone production patch while legacy records have no school ownership.
+- `public.can_manage_student_food(uuid)` requires a signed-in actor and checks global admin, active parent link, or self-student relationship. It has no school predicate; add same-school membership checks together with the tenant conversion of parent links and profiles.
+- `public.create_order_with_recess_tx(...)` requires `auth.uid()` and restricts the target user to the effective student or a global admin. It still resolves products, schedules and order limits from global tables. It needs tenant-scoped target, product and schedule validation before multi-school activation.
+- `public.admin_manage_user(...)` and `public.admin_manage_user_with_academics(...)` require `is_admin()`, but that helper is a global admin predicate. Both need school-admin scope and validation that academic section/grade/course IDs belong to the caller's school before tenant rollout.
+
+### Findings requiring code-level remediation
+
+1. **P0 — Tenant authorization is incomplete by design.** The existing authorization helpers and privileged workflows predate school membership. Do not treat a successful two-school test of the new foundation tables as proof that orders, products, family links, academic records or user administration are tenant-isolated.
+2. **P0 — Parent/student linking needs same-school enforcement.** The link RPC currently validates identity and code state but does not compare school memberships. The new schema does not yet map legacy users to schools, so a production function change now would either block legitimate users or make unsafe assumptions. Implement after an explicit, verified user-to-school mapping exists.
+3. **P0 — Administrative user management needs scoped roles.** Global `is_admin()` is insufficient for school admins. Introduce a dedicated authorization helper that checks active membership and school-scoped role, then pass/derive the target school and reject cross-school section/grade/course assignments.
+4. **P1 — Family-link code oracle remains callable anonymously.** Do not expose code validity through a public RPC in the final registration design. Migrate the client flow and test it locally before revoking anonymous execute.
+5. **P1 — Public catalogue policies need an explicit product ownership model.** Current global `products`, `categories`, nutrition and allergen reads are intentional for the single-tenant app but would cross school boundaries once products become school-owned. Keep catalog visibility decisions explicit rather than replacing them with blanket authenticated-only policies.
+
+### Policy and view observations
+
+- The catalog still has 55 public tables with RLS enabled, but 0 with FORCE RLS.
+- Policies such as active academic-section reads and public catalog reads are intentionally broad for the current single-school model. Policies with `USING (true)` on `loyalty_settings`, `order_window_settings` and `product_allergens` must be reconsidered when those tables become tenant-owned.
+- The inspected public views all have `security_invoker=true`; no view was identified in this pass as relying on the default owner-privilege behavior.
+- Several tables with RLS but no policies (`api_rate_limits`, `app_secrets`, `protected_admins`, `protected_first_access_attempts`, `recess_order_settings`, `user_presence`) are deny-by-default to browser roles. This is not a defect by itself; verify that intended service paths use appropriate privileged access.
+
+### Next safe implementation sequence
+
+1. Map every existing profile, parent link, academic entity, product, order, schedule, wallet and loyalty row to a school using an explicit reviewed mapping. Do not infer ownership from names, emails or client-side state.
+2. Add a school-scoped authorization helper and unit tests for student, parent, staff, school admin, platform admin, unauthenticated and cross-school actors.
+3. Update parent/student linking, user administration, order creation and product/catalog RPCs in one local-only change set that has the mapping available.
+4. Add negative tests proving that a valid user from school A cannot read, mutate, link to or administer school B records.
+5. Only then consider a separately reviewed production migration. No production function, policy, Auth, Realtime or Edge Function changes are authorized by this audit.
+
