@@ -367,6 +367,9 @@ test.describe('critical functional flows @student', () => {
     await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
     await expect(page.getByRole('alert')).toContainText(/no es válido|ya fue utilizado|expiró/i, { timeout: 20_000 });
     await page.getByLabel('Nuevo código del estudiante').fill(confirmedCode);
+    // The recovery form defaults to Padre; explicitly choose Madre because this
+    // scenario verifies that the selected relationship is persisted by the RPC.
+    await page.getByLabel('Relación con el estudiante').selectOption('Madre');
     await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
     await page.waitForURL((current) => current.pathname === '/parent/family', { timeout: 30_000 });
 
