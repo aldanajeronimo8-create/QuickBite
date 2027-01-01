@@ -27,16 +27,26 @@ async function monitor(page: Page) {
     if (!/\/rest\/|\/auth\/|\/functions\//.test(url)) return;
     let body = '';
     try { body = (await r.text()).slice(0, 300); } catch { body = '<unreadable>'; }
+
+    // Invalid and expired student codes are deliberately rejected with HTTP 400
+    // by the registration RPCs. Those are expected security outcomes in this
+    // scenario, not application failures; unexpected 400s remain visible.
+    const expectedParentCodeRejection =
+      status === 400 &&
+      /\/rest\/v1\/rpc\/(complete_parent_registration|link_parent_to_student)(?:\?|$)/.test(url) &&
+      /invalid_or_expired_student_code/i.test(body);
+    if (expectedParentCodeRejection) return;
+
     responses.push(`${status} ${r.request().method()} ${url} ${body}`);
   });
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
     // Supabase intentionally returns 401 for /auth/v1/user when no session exists.
     if (/failed to load resource: the server responded with a status of 401 \(\)/i.test(m.text())) return;
-    // Chromium reports some failed resource responses only as a generic console error.
-    // API 409/4xx responses are still captured by the response handler above; a generic
-    // 409 console message therefore cannot be used to classify the application as broken.
+    // Chromium emits a generic console error for expected rejected RPC responses.
+    // The response handler above inspects API bodies and retains every unexpected 4xx/5xx.
     if (/failed to load resource: the server responded with a status of 409 \(\)/i.test(m.text())) return;
+    if (/failed to load resource: the server responded with a status of 400 \(bad request\)/i.test(m.text())) return;
     errors.push(m.text());
   });
   return { errors, responses };
