@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, Mail, Lock, User, Users, KeyRound, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Mail, Lock, User, Users, KeyRound } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '../components/ui/button';
@@ -25,44 +25,17 @@ export function ParentRegisterPage() {
   const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '', studentCode: '', relationship: 'Padre' });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const [verifyingCode, setVerifyingCode] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [verifiedStudent, setVerifiedStudent] = useState(false);
-  const [verifiedCode, setVerifiedCode] = useState('');
   const [error, setError] = useState('');
   const set = (field: keyof typeof form, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
     setError('');
-    if (field === 'studentCode') {
-      setVerifiedStudent(false);
-      setVerifiedCode('');
-    }
-  };
-
-  const verifyCode = async () => {
-    const code = form.studentCode.trim().toUpperCase();
-    if (!code) return setError('Ingresa el código que te proporcionó el estudiante.');
-    if (!/^QB-[A-Z0-9]{8}$/.test(code)) return setError('El código debe tener el formato QB-XXXXXXXX.');
-    setVerifyingCode(true);
-    try {
-      const client = requireSupabaseClient();
-      const { data, error: rpcError } = await client.rpc('validate_student_link_code', { p_student_code: code });
-      if (rpcError) throw rpcError;
-      const row = Array.isArray(data) ? data[0] : data;
-      if (!row?.valid) throw new Error('El código no está disponible. Puede haber sido utilizado o estar vencido. Solicita al estudiante que genere un código vigente.');
-      setVerifiedStudent(true);
-      setVerifiedCode(code);
-      toast.success('Código válido. Puedes continuar con el registro.');
-    } catch (err) {
-      setVerifiedStudent(false);
-      setVerifiedCode('');
-      setError(err instanceof Error ? err.message : 'No se pudo verificar el código.');
-    } finally { setVerifyingCode(false); }
   };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!verifiedStudent || verifiedCode !== form.studentCode.trim().toUpperCase()) return setError('Verifica nuevamente el código del estudiante antes de continuar.');
+    const normalizedCode = form.studentCode.trim().toUpperCase();
+    if (!/^QB-[A-Z0-9]{8}$/.test(normalizedCode)) return setError('El código debe tener el formato QB-XXXXXXXX.');
     if (!form.name.trim() || form.name.trim().length < 3) return setError('Ingresa tu nombre completo.');
     if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) return setError('Ingresa un correo válido.');
     if (form.password.length < 6) return setError('La contraseña debe tener mínimo 6 caracteres.');
@@ -72,7 +45,7 @@ export function ParentRegisterPage() {
     try {
       const client = requireSupabaseClient();
       const email = form.email.trim().toLowerCase();
-      const code = form.studentCode.trim().toUpperCase();
+      const code = normalizedCode;
       const { data, error: signUpError } = await client.auth.signUp({
         email,
         password: form.password,
@@ -129,20 +102,11 @@ export function ParentRegisterPage() {
           <form onSubmit={submit} className="mt-7 space-y-4">
             <div>
               <Label className="mb-1 block text-sm">Código del estudiante</Label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <KeyRound className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <Input value={form.studentCode} onChange={(e) => set('studentCode', e.target.value.toUpperCase())} placeholder="QB-XXXXXXXX" className="pl-9 font-mono tracking-wider" autoComplete="off" maxLength={11} />
-                </div>
-                <Button type="button" variant="outline" onClick={() => void verifyCode()} disabled={verifyingCode || !form.studentCode.trim()}>
-                  {verifyingCode ? 'Verificando…' : 'Verificar'}
-                </Button>
+              <div className="relative">
+                <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <Input value={form.studentCode} onChange={(e) => set('studentCode', e.target.value.toUpperCase())} placeholder="QB-XXXXXXXX" className="pl-9 font-mono tracking-wider" autoComplete="off" maxLength={11} />
               </div>
-              {verifiedStudent && verifiedCode === form.studentCode.trim().toUpperCase() && (
-                <p className="mt-2 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4" />Código válido y disponible para vinculación.
-                </p>
-              )}
+              <p className="mt-2 text-xs text-slate-500">El código se comprobará y consumirá de forma segura al completar la vinculación después de crear tu cuenta. No compartas este código.</p>
             </div>
 
             <Field label="Nombre completo" value={form.name} onChange={(v) => set('name', v)} placeholder="Tu nombre completo" icon={<User className="h-4 w-4" />} />
@@ -169,7 +133,7 @@ export function ParentRegisterPage() {
             <PasswordField label="Confirmar contraseña" value={form.confirmPassword} visible={showConfirm} onToggle={() => setShowConfirm(!showConfirm)} onChange={(v) => set('confirmPassword', v)} />
 
             {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
-            <Button type="submit" disabled={creating || !verifiedStudent} className="w-full rounded-xl bg-blue-600 py-6 font-black text-white hover:bg-blue-700 disabled:opacity-50">
+            <Button type="submit" disabled={creating} className="w-full rounded-xl bg-blue-600 py-6 font-black text-white hover:bg-blue-700 disabled:opacity-50">
               {creating ? 'Creando cuenta…' : 'Crear cuenta de Padre de Familia'}
             </Button>
           </form>
