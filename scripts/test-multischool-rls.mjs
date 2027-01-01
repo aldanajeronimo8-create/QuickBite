@@ -67,6 +67,17 @@ try {
   );
   assert(studentCrossSchool.rows[0].count === 0, 'Student can read school B membership rows.');
 
+  const studentAuthorization = await client.query(
+    'SELECT public.has_active_school_membership($1, ARRAY[\'student\']) AS own_school, public.has_active_school_membership($2, NULL) AS other_school, public.has_active_school_membership($1, ARRAY[\'parent\']) AS wrong_role',
+    [schoolA, schoolB],
+  );
+  assert(studentAuthorization.rows[0].own_school === true,
+    'Student membership helper rejected the student\'s own active school.');
+  assert(studentAuthorization.rows[0].other_school === false,
+    'Student membership helper authorized a different school.');
+  assert(studentAuthorization.rows[0].wrong_role === false,
+    'Student membership helper accepted a role the student does not hold.');
+
   await client.query('RESET ROLE');
   await client.query('SET LOCAL ROLE authenticated');
   await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [parentId]);
@@ -84,13 +95,39 @@ try {
     && parentMemberships.rows[0].role === 'parent',
   'Parent can see a membership belonging to another school/user.');
 
+  const parentAuthorization = await client.query(
+    'SELECT public.has_active_school_membership($1, ARRAY[\'parent\']) AS own_school, public.has_active_school_membership($2, NULL) AS other_school, public.has_active_school_membership($1, ARRAY[\'school_admin\']) AS wrong_role',
+    [schoolB, schoolA],
+  );
+  assert(parentAuthorization.rows[0].own_school === true,
+    'Parent membership helper rejected the parent\'s own active school.');
+  assert(parentAuthorization.rows[0].other_school === false,
+    'Parent membership helper authorized a different school.');
+  assert(parentAuthorization.rows[0].wrong_role === false,
+    'Parent membership helper accepted a role the parent does not hold.');
+
   const writePrivileges = await client.query(
     "SELECT has_table_privilege('authenticated', 'public.schools', 'INSERT') AS can_insert_school, has_table_privilege('authenticated', 'public.school_memberships', 'INSERT') AS can_insert_membership",
   );
   assert(!writePrivileges.rows[0].can_insert_school && !writePrivileges.rows[0].can_insert_membership,
     'Browser role unexpectedly has direct write access to school tenancy tables.');
 
-  console.log('Multi-school RLS isolation passed: school A and school B are mutually invisible; browser writes are denied.');
+  const functionPrivileges = await client.query(
+    "SELECT has_function_privilege('anon', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS anon_can_execute, has_function_privilege('authenticated', 'public.has_active_school_membership(uuid,text[])', 'EXECUTE') AS authenticated_can_execute",
+  );
+  assert(!functionPrivileges.rows[0].anon_can_execute && functionPrivileges.rows[0].authenticated_can_execute,
+    'School membership helper execute grants are not restricted to authenticated users.');
+
+  await client.query("SELECT set_config('request.jwt.claim.sub', '', true)");
+  await client.query("SELECT set_config('request.jwt.claims', '{\"role\":\"authenticated\"}', true)");
+  const unauthenticatedResult = await client.query(
+    'SELECT public.has_active_school_membership($1, NULL) AS allowed',
+    [schoolA],
+  );
+  assert(unauthenticatedResult.rows[0].allowed === false,
+    'School membership helper authorized a request without an authenticated user id.');
+
+  console.log('Multi-school RLS and authorization passed: school A/B isolation, role scoping, unauthenticated denial, and browser write denial.');
 } finally {
   try {
     await client.query('ROLLBACK');
