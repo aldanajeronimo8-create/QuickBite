@@ -130,3 +130,19 @@ The local multi-school test script now covers:
 - Direct browser INSERT on schools and memberships remains denied.
 
 **Validation status:** migration and test changes are committed to the draft PR branch. They must pass the repository's fresh local-Supabase CI workflow before being considered validated. No live production SQL was executed for this implementation.
+
+
+## Live production revalidation (2027-01-01)
+
+Read-only PostgreSQL catalog queries were repeated against the connected active project after the foundation branch was updated. The findings confirm the boundary described above:
+
+- 55/55 public tables have RLS enabled; 0/55 have FORCE RLS.
+- 102 public policies exist; 0 policy predicates mention school ownership or call `has_active_school_membership`.
+- No existing public application table has a `school_id` column. The production schema still has no `schools` or `school_memberships` tables; the foundation remains branch/local-only.
+- The seven policies with `anon` in their target roles are SELECT-only: active academic courses/grades/sections, all categories, active loyalty rewards, enabled pickup slots, and approved product reviews. These are intentionally public in the current single-school product but must be re-evaluated as school-owned catalog/academic data is introduced.
+- The live function inventory remains 170 public `SECURITY DEFINER` functions, of which 3 are executable by `anon`, 84 by `authenticated`, and 86 are not executable by either browser role. These counts overlap only as defined by each role's execute privilege; they are not vulnerability counts.
+- The three anonymous-callable privileged functions are `can_use_protected_account()`, `db_pre_request()`, and `validate_student_link_code(text)`. The first two have documented auth/pre-request purposes; the third returns a boolean for an arbitrary supplied active code and is an enumeration oracle.
+- Source inspection confirms `ParentRegisterPage.tsx` currently calls `validate_student_link_code` before signup. Do not revoke its anonymous execute privilege in isolation: first replace this client-side oracle with a server-side registration verification flow that rate-limits attempts and revalidates the code atomically during the authenticated parent-link operation. Then add negative tests and remove the public RPC from the client.
+- The 84 authenticated-callable SECURITY DEFINER functions remain a staged review surface. Existing review triage found 77 with an explicit actor/role marker and 7 requiring delegated/public-read analysis; a marker is not proof of correct target-row or school authorization.
+
+No production rows, schema, policies, function grants, Auth settings, Realtime settings or Edge Functions were modified during this revalidation.
