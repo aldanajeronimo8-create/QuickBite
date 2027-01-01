@@ -14,7 +14,7 @@ const parsedDatabaseUrl = new URL(databaseUrl);
 if (
   !['postgres:', 'postgresql:'].includes(parsedDatabaseUrl.protocol) ||
   !['localhost', '127.0.0.1'].includes(parsedDatabaseUrl.hostname) ||
-  !/^\\d{1,5}$/.test(parsedDatabaseUrl.port) ||
+  !/^\d{1,5}$/.test(parsedDatabaseUrl.port) ||
   Number(parsedDatabaseUrl.port) < 1 ||
   Number(parsedDatabaseUrl.port) > 65535 ||
   parsedDatabaseUrl.pathname !== '/postgres' ||
