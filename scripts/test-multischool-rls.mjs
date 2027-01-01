@@ -9,8 +9,14 @@ const parentEmail = process.env.PLAYWRIGHT_PARENT_EMAIL?.trim().toLowerCase();
 
 if (!databaseUrl) throw new Error('SUPABASE_LOCAL_DB_URL is required.');
 const parsedUrl = new URL(databaseUrl);
-if (!['127.0.0.1', 'localhost', '::1'].includes(parsedUrl.hostname) || parsedUrl.port !== '54322' || parsedUrl.pathname !== '/postgres') {
-  throw new Error('Refusing to run multi-school RLS tests outside local Supabase at 127.0.0.1:54322/postgres.');
+if (
+  !['127.0.0.1', 'localhost', '::1'].includes(parsedUrl.hostname) ||
+  !/^\\d{1,5}$/.test(parsedUrl.port) ||
+  Number(parsedUrl.port) < 1 ||
+  Number(parsedUrl.port) > 65535 ||
+  parsedUrl.pathname !== '/postgres'
+) {
+  throw new Error('Refusing to run multi-school RLS tests outside a loopback local Supabase postgres database.');
 }
 if (!studentEmail || !parentEmail || studentEmail === parentEmail) {
   throw new Error('Two distinct synthetic E2E user emails are required.');
