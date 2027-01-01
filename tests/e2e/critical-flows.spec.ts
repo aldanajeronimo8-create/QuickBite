@@ -70,7 +70,7 @@ test.describe('critical functional flows @student', () => {
     }
     await page.goto('/register-parent');
     await expect(page.getByRole('button', { name: /^verificar$/i })).toHaveCount(0);
-    await expect(page.getByPlaceholder('QB-XXXXXXXX')).toBeVisible();
+    await expect(page.getByPlaceholder('QB-XXXXXXXXXXXXXXXX')).toBeVisible();
     await expect(page.getByText(/se comprobará y consumirá de forma segura/i)).toBeVisible();
   });
 
@@ -90,7 +90,7 @@ test.describe('critical functional flows @student', () => {
     if (studentResult.error) throw studentResult.error;
     if (!studentResult.data?.id) throw new Error('The synthetic E2E student profile was not found.');
 
-    const makeCode = () => `QB-${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
+    const makeCode = () => `QB-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
     const validCode = makeCode();
     const expiredCode = makeCode();
     const invalidCode = makeCode();
