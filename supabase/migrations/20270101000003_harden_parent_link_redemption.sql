@@ -180,9 +180,9 @@ BEGIN
   ON CONFLICT (id) DO UPDATE
     SET email = EXCLUDED.email,
         full_name = EXCLUDED.full_name,
-        role = CASE WHEN existing.role = 'both' THEN 'both' ELSE 'parent' END,
+        role = CASE WHEN existing.role IN ('both', 'student_parent') THEN existing.role ELSE 'parent' END,
         updated_at = clock_timestamp()
-    WHERE existing.role IN ('parent', 'both')
+    WHERE existing.role IN ('parent', 'both', 'student_parent')
   RETURNING id INTO v_profile_id;
 
   IF v_profile_id IS NULL THEN
