@@ -11,7 +11,7 @@ if (!databaseUrl) throw new Error('SUPABASE_LOCAL_DB_URL is required.');
 const parsedUrl = new URL(databaseUrl);
 if (
   !['127.0.0.1', 'localhost', '::1'].includes(parsedUrl.hostname) ||
-  !/^\\d{1,5}$/.test(parsedUrl.port) ||
+  !/^\d{1,5}$/.test(parsedUrl.port) ||
   Number(parsedUrl.port) < 1 ||
   Number(parsedUrl.port) > 65535 ||
   parsedUrl.pathname !== '/postgres'
