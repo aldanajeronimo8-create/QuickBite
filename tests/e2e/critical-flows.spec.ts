@@ -230,6 +230,9 @@ test.describe('critical functional flows @student', () => {
     await page.locator('#login-password').fill(password);
     await page.getByRole('button', { name: /^iniciar sesión$/i }).click();
     await expect(page.getByRole('region', { name: 'Completar vinculación familiar' })).toBeVisible({ timeout: 20_000 });
+    await page.getByLabel('Nuevo código del estudiante').fill(invalidCode);
+    await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
+    await expect(page.getByRole('alert')).toContainText(/no es válido|ya fue utilizado|expiró/i, { timeout: 20_000 });
     await page.getByLabel('Nuevo código del estudiante').fill(confirmedCode);
     await page.getByRole('button', { name: 'Reintentar vinculación' }).click();
     await page.waitForURL((current) => current.pathname === '/parent/family', { timeout: 30_000 });
