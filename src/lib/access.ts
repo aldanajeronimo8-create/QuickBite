@@ -10,5 +10,5 @@ export function canAccessStudent(role: UserRole) {
 }
 
 export function canAccessParent(role: UserRole) {
-  return role === 'all' || role === 'parent' || role === 'student_parent';
+  return role === 'all' || role === 'parent' || role === 'both' || role === 'student_parent';
 }
